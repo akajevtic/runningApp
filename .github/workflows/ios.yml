@@ -1,0 +1,72 @@
+name: iPhone app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Generate the iOS project
+        run: npx expo prebuild --platform ios --no-install
+      - name: Install pods
+        run: pod install --project-directory=ios
+      - name: Build without a developer account
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace ios/Running.xcworkspace -scheme Running \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            | tee build.log | grep -E '(error|warning: unre|BUILD)' || { tail -n 80 build.log; exit 1; }
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Running.app Payload/
+          find Payload/Running.app/Frameworks -maxdepth 1 -mindepth 1 -print0 2>/dev/null \
+            | xargs -0 -n1 codesign --force --sign -
+          codesign --force --sign - --entitlements ios/Running/Running.entitlements Payload/Running.app
+          codesign -d --entitlements - --xml Payload/Running.app | grep -q com.apple.developer.healthkit
+          test -s Payload/Running.app/main.jsbundle
+          zip -qry Running.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Running-ipa
+          path: Running.ipa
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
