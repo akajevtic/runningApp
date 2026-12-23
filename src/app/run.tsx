@@ -3,10 +3,18 @@ import { useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { currentStep, stepLeft } from '../core/coach.ts';
+import { currentStep, paceLabels, paceStatus, stepLeft } from '../core/coach.ts';
 import { averagePace, formatClock, formatKm, formatPace } from '../core/format.ts';
 import { liveMeters } from '../core/track.ts';
-import { continueRun, getRun, isPaused, movingSeconds, pauseRun, stopRun } from '../device/recorder.ts';
+import {
+  continueRun,
+  getRun,
+  isPaused,
+  movingSeconds,
+  pauseRun,
+  stopRun,
+  type RunState,
+} from '../device/recorder.ts';
 import { getCoachSettings } from '../device/store.ts';
 import { Button, colors, Stat, text } from '../ui/theme.tsx';
 import { useStore } from '../ui/useStore.ts';
@@ -35,7 +43,7 @@ export default function Run() {
       ? { label: run.error, color: colors.bad }
       : run.track.accepted === 0
         ? { label: 'Finding GPS', color: colors.muted }
-        : paceStatus(run.coach.pace, step?.pace ?? null, step?.ceiling ?? false);
+        : describePace(run);
 
   async function finish() {
     try {
@@ -96,12 +104,10 @@ export default function Run() {
   );
 }
 
-function paceStatus(pace: number | null, target: number | null, ceiling: boolean) {
-  if (pace === null || target === null) return { label: 'Recording', color: colors.text };
-  const { tolerance } = getCoachSettings();
-  if (pace < target - tolerance) return { label: 'Too fast', color: colors.bad };
-  if (pace > target + tolerance && !ceiling) return { label: 'Too slow', color: colors.bad };
-  return { label: 'On pace', color: colors.good };
+function describePace(run: RunState) {
+  const pace = paceStatus(run.coach, getCoachSettings().tolerance);
+  if (pace === null) return { label: 'Recording', color: colors.text };
+  return { label: paceLabels[pace], color: pace === 'good' ? colors.good : colors.bad };
 }
 
 const styles = StyleSheet.create({

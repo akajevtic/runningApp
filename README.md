@@ -5,6 +5,7 @@ A personal running app for iPhone: set a distance, pace or time, get voice guida
 - Set a distance, pace or time. Any two give the third.
 - The voice speaks only when your pace is off, says by how much, gives time and average pace every 5 km and leads intervals, also with the screen locked.
 - The plan is built from your goal, the days you can run and your past runs. It adapts to missed runs, breaks and how hard runs felt.
+- Time, pace and distance stay on the lock screen and in the Dynamic Island during a run.
 - Import old runs from an Apple Health export or a Strava archive. The same run from both counts once.
 
 Next: racing your own past runs and race predictions. See the [design](docs/design.md) (in Serbian).

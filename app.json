@@ -11,7 +11,10 @@
     ],
     "ios": {
       "bundleIdentifier": "app.running.personal",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSSupportsLiveActivities": true
+      }
     },
     "plugins": [
       [
@@ -31,7 +34,8 @@
       ],
       "expo-sqlite",
       "expo-router",
-      "expo-maps"
+      "expo-maps",
+      "@bacons/apple-targets"
     ],
     "scheme": "running"
   }

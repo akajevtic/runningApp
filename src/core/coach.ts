@@ -174,3 +174,19 @@ function remaining(coach: Coach, meters: number, seconds: number): string {
   }
   return '';
 }
+
+export type PaceStatus = 'fast' | 'slow' | 'good';
+
+export function paceStatus(coach: Coach, tolerance: number): PaceStatus | null {
+  const target = currentStep(coach);
+  if (coach.pace === null || !target?.pace) return null;
+  if (coach.pace < target.pace - tolerance) return 'fast';
+  if (coach.pace > target.pace + tolerance && !target.ceiling) return 'slow';
+  return 'good';
+}
+
+export const paceLabels: Record<PaceStatus, string> = {
+  fast: 'Too fast',
+  slow: 'Too slow',
+  good: 'On pace',
+};

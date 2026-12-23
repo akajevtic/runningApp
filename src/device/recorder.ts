@@ -7,10 +7,11 @@ import {
 } from 'expo-location/next';
 import { AppState } from 'react-native';
 
-import { forgetPace, startCoach, tick, type Coach } from '../core/coach.ts';
-import { speakSummary } from '../core/format.ts';
+import { forgetPace, paceLabels, paceStatus, startCoach, tick, type Coach } from '../core/coach.ts';
+import { formatClock, formatKm, formatPace, speakSummary } from '../core/format.ts';
 import { describeStep, type Step } from '../core/goal.ts';
 import { addFix, breakTrack, emptyTrack, liveMeters, type Fix, type Track } from '../core/track.ts';
+import { endActivity, startActivity, updateActivity, type ActivityState } from './activity.ts';
 import { changed, db, getCoachSettings } from './store.ts';
 import { say } from './voice.ts';
 
@@ -37,9 +38,11 @@ type FixRow = Fix & { background: number };
 const TASK = 'run-location';
 const ABANDONED_MS = 3_600_000;
 const QUIET_MS = 3000;
+const ACTIVITY_MS = 5000;
 const updates = new LocationUpdatesHandle(TASK).withProfile(LocationProfile.FITNESS);
 
 let lastFixAt = 0;
+let activityAt = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let current = loadActiveRun();
 completeOldRuns();
@@ -102,6 +105,7 @@ export async function startRun(title = 'Run', steps: Step[] = []): Promise<void>
     throw error;
   }
   startTimer();
+  startActivity(activityState(current));
   const planned = steps[0] && (steps[0].meters ?? steps[0].seconds ?? steps[0].pace) !== null;
   void say(planned ? `Run started. ${describeStep(steps[0])}` : 'Run started.');
   changed();
@@ -113,6 +117,7 @@ export function pauseRun(): void {
   db.runSync('INSERT INTO pause (run, started) VALUES (?, ?)', current.id, pause.started);
   current.breaks.push(pause);
   rest(current);
+  updateActivity(activityState(current));
   void say('Run paused.');
   changed();
 }
@@ -122,6 +127,7 @@ export function continueRun(): void {
   const pause = current.breaks.at(-1)!;
   pause.ended = Date.now();
   db.runSync('UPDATE pause SET ended = ? WHERE run = ? AND ended IS NULL', pause.ended, current.id);
+  updateActivity(activityState(current));
   void say('Run resumed.');
   changed();
 }
@@ -132,6 +138,7 @@ export async function stopRun(): Promise<number | null> {
   clearInterval(timer);
   finish(run, Date.now());
   current = null;
+  endActivity();
   changed();
   void say(`Run finished. ${speakSummary(liveMeters(run.track), movingSeconds(run))}`);
   await updates.stop();
@@ -143,6 +150,7 @@ export async function resumeIfNeeded(): Promise<void> {
   if (current && !started) await updates.start();
   if (!current && started) await updates.stop();
   if (current) startTimer();
+  else endActivity();
 }
 
 export function loadRun(id: number): { run: RunState; fixes: Fix[] } | null {
@@ -172,6 +180,7 @@ function record(fix: Fix) {
   if (background) current.backgroundFixes++;
   lastFixAt = Date.now();
   speak(advance(current, fix));
+  refreshActivity(current);
 }
 
 function advance(run: RunState, fix: Fix): string[] {
@@ -194,6 +203,27 @@ function speak(cues: string[]) {
   if (cues.length) void say(cues.join(' '));
 }
 
+function refreshActivity(run: RunState) {
+  if (Date.now() - activityAt < ACTIVITY_MS) return;
+  activityAt = Date.now();
+  updateActivity(activityState(run));
+}
+
+function activityState(run: RunState): ActivityState {
+  const seconds = movingSeconds(run);
+  const paused = isPaused(run);
+  const pace = paused ? null : paceStatus(run.coach, getCoachSettings().tolerance);
+  return {
+    title: run.title,
+    status: paused ? 'Paused' : pace === null ? '' : paceLabels[pace],
+    offPace: pace === 'fast' || pace === 'slow',
+    distance: formatKm(liveMeters(run.track)),
+    pace: formatPace(paused ? null : run.coach.pace),
+    elapsed: formatClock(seconds),
+    runningSince: paused ? null : Date.now() - seconds * 1000,
+  };
+}
+
 function startTimer() {
   clearInterval(timer);
   timer = setInterval(() => {
@@ -203,6 +233,7 @@ function startTimer() {
     );
     current.coach = coach;
     speak(cues);
+    refreshActivity(current);
   }, 1000);
 }
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { mock, test } from 'node:test';
 
@@ -56,6 +57,19 @@ mock.module('expo-location/next', {
 mock.module('react-native', { namedExports: { AppState: appState } });
 mock.module(new URL('./voice.ts', import.meta.url).href, {
   namedExports: { say: async (text: string) => void spoken.push(text) },
+});
+
+const shown: { title: string; distance: string; status: string; runningSince: number | null }[] = [];
+let onLockScreen = false;
+mock.module(new URL('./activity.ts', import.meta.url).href, {
+  namedExports: {
+    startActivity: (state: (typeof shown)[0]) => {
+      onLockScreen = true;
+      shown.push(state);
+    },
+    updateActivity: (state: (typeof shown)[0]) => shown.push(state),
+    endActivity: () => (onLockScreen = false),
+  },
 });
 
 mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 11, 23, 8) });
@@ -150,6 +164,30 @@ test('a pause counts neither time nor distance, also after a restart', async () 
   const id = (await app.stopRun())!;
   const again = app.loadRun(id)!;
   assert.ok(Math.abs(again.run.track.meters - run.track.meters) < 0.01);
+});
+
+test('the lock screen follows the run', async () => {
+  const app = await launch();
+  await app.startRun('Lock screen', [{ kind: 'run', meters: null, seconds: null, pace: 500, ceiling: false }]);
+  assert.equal(onLockScreen, true);
+  const mine = () => shown.filter((state) => state.title === 'Lock screen');
+  const began = Date.now();
+  go(100);
+  assert.ok(mine().length <= 22);
+  assert.equal(mine().at(-1)!.status, 'Too fast');
+  assert.ok(Math.abs(mine().at(-1)!.runningSince! - began) < 1000);
+  app.pauseRun();
+  assert.deepEqual([mine().at(-1)!.status, mine().at(-1)!.runningSince], ['Paused', null]);
+  await app.stopRun();
+  assert.equal(onLockScreen, false);
+});
+
+test('the lock screen and the app describe a run the same way', () => {
+  const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  assert.equal(
+    read('modules/run-activity/ios/RunActivityAttributes.swift'),
+    read('targets/lock-screen/RunActivityAttributes.swift'),
+  );
 });
 
 test('a timed step ends while standing still', async () => {

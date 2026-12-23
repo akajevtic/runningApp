@@ -37,6 +37,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Check the lock screen code
+        run: xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -target arm64-apple-ios16.4 targets/lock-screen/*.swift
       - name: Generate the iOS project
         run: npx expo prebuild --platform ios --no-install
       - name: Install pods
@@ -61,6 +63,8 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Running.app Payload/
           find Payload/Running.app/Frameworks -maxdepth 1 -mindepth 1 -print0 2>/dev/null \
             | xargs -0 -n1 codesign --force --sign -
+          test -d Payload/Running.app/PlugIns/LockScreen.appex
+          codesign --force --sign - Payload/Running.app/PlugIns/LockScreen.appex
           codesign --force --sign - Payload/Running.app
           plutil -extract UIBackgroundModes json -o - Payload/Running.app/Info.plist | tee modes.json
           grep -q location modes.json && grep -q audio modes.json
