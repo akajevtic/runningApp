@@ -8,7 +8,7 @@ import {
 import { AppState } from 'react-native';
 
 import { forgetPace, startCoach, tick, type Coach } from '../core/coach.ts';
-import { speakDistance, speakDuration } from '../core/format.ts';
+import { speakSummary } from '../core/format.ts';
 import { describeStep, type Step } from '../core/goal.ts';
 import { addFix, breakTrack, emptyTrack, liveMeters, type Fix, type Track } from '../core/track.ts';
 import { changed, db, getCoachSettings } from './store.ts';
@@ -133,9 +133,7 @@ export async function stopRun(): Promise<number | null> {
   finish(run, Date.now());
   current = null;
   changed();
-  void say(
-    `Run finished. ${speakDistance(liveMeters(run.track))} in ${speakDuration(movingSeconds(run))}.`,
-  );
+  void say(`Run finished. ${speakSummary(liveMeters(run.track), movingSeconds(run))}`);
   await updates.stop();
   return run.id;
 }

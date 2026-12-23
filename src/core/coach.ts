@@ -1,18 +1,18 @@
-import { speakDistance, speakDuration, speakPace } from './format.ts';
+import { speakDistance, speakDuration, speakPace, speakSummary } from './format.ts';
 import { describeStep, type Step } from './goal.ts';
 
 export type CoachSettings = {
   tolerance: number;
   everySeconds: number;
   paceCues: boolean;
-  splits: boolean;
+  summaryKm: number;
 };
 
 export const defaultCoachSettings: CoachSettings = {
   tolerance: 10,
-  everySeconds: 30,
+  everySeconds: 60,
   paceCues: true,
-  splits: true,
+  summaryKm: 5,
 };
 
 type Sample = { s: number; m: number };
@@ -34,7 +34,7 @@ const WINDOW_S = 40;
 const MIN_WINDOW_S = 20;
 const MIN_WINDOW_M = 30;
 const SILENCE_RESETS_S = 10;
-const OFF_TARGET_FOR_S = 10;
+const OFF_TARGET_FOR_S = 45;
 const SETTLE_S = 30;
 
 export function startCoach(steps: Step[]): Coach {
@@ -98,7 +98,7 @@ export function tick(
       cues.push(describeStep(next));
     } else {
       coach.done = true;
-      cues.push(`Goal reached. ${speakDistance(meters)} in ${speakDuration(seconds)}.`);
+      cues.push(`Goal reached. ${speakSummary(meters, seconds)}`);
     }
   }
 
@@ -109,17 +109,10 @@ export function tick(
       const mark = (coach.splits.length + 1) * 1000;
       coach.splits.push(start.s + ((mark - start.m) / (meters - start.m)) * (seconds - start.s));
     }
-    const lapSeconds = coach.splits[km - 1] - (coach.splits[km - 2] ?? 0);
-    if (settings.splits && !cues.length) {
-      cues.push(
-        [
-          `${speakDistance(km * 1000)} done.`,
-          `Last kilometer ${speakDuration(lapSeconds)}.`,
-          remaining(coach, meters, seconds),
-        ]
-          .filter(Boolean)
-          .join(' '),
-      );
+    const { summaryKm } = settings;
+    const due = summaryKm > 0 && Math.floor(km / summaryKm) > Math.floor(before.splits.length / summaryKm);
+    if (due && coach.done === before.done) {
+      cues.push(`${speakSummary(km * 1000, coach.splits[km - 1])} ${remaining(coach, meters, seconds)}`.trim());
     }
   }
 
@@ -131,7 +124,7 @@ export function tick(
     if (!wrong) {
       coach.offSince = null;
       if (coach.corrected && !cues.length && !standing) {
-        cues.push('Good pace.');
+        cues.push('On pace.');
         coach.corrected = false;
       }
     } else {
@@ -143,8 +136,8 @@ export function tick(
         const by = Math.max(5, Math.round(Math.abs(off) / 5) * 5);
         cues.push(
           off > 0
-            ? `Speed up. You are ${speakPace(by)} too slow.`
-            : `Ease off. You are ${speakPace(by)} too fast.`,
+            ? `Too slow. Go ${speakPace(by)} faster.`
+            : `Too fast. Go ${speakPace(by)} slower.`,
         );
         coach.lastPaceCue = seconds;
         coach.corrected = true;

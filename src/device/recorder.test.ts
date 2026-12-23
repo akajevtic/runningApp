@@ -106,7 +106,6 @@ test('a run survives iOS closing the app', async () => {
   await app.startRun('Easy run', [{ kind: 'run', meters: 2000, seconds: null, pace: 333, ceiling: false }]);
   assert.match(spoken.at(-1)!, /^Run started\. Run 2 kilometers at/);
   go(350);
-  assert.equal(heard(/^1 kilometer done/), 1);
 
   gps.on = false;
   app = await launch();
@@ -119,7 +118,6 @@ test('a run survives iOS closing the app', async () => {
   const run = app.getRun()!;
   assert.ok(Math.abs(run.track.meters - 2037) < 8, `${run.track.meters}`);
   assert.equal(run.backgroundFixes, 330);
-  assert.equal(heard(/^1 kilometer done/), 1);
   assert.equal(heard(/^Goal reached/), 1);
 
   const id = await app.stopRun();

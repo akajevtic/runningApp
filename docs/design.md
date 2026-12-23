@@ -39,9 +39,9 @@ Prava aplikacija, bez App Store-a. Web verzija otpada: GPS na njoj nije pouzdan 
 - Može i samo distanca, samo vreme, samo tempo ili slobodno trčanje. Intervali dolaze kroz plan.
 
 **2. Glas.** Radi sa zaključanim ekranom i preko muzike, koju nakratko utiša.
-- "Speed up, you're 15 seconds per kilometer too slow."
-- "Ease off, you're going too fast."
-- "3 kilometers done. Last kilometer 5:24. 5 to go."
+- "Too slow. Go 15 seconds per kilometer faster."
+- "Too fast. Go 15 seconds per kilometer slower."
+- Na svakih 5 km: "5 kilometers in 27 minutes 30 seconds. Average 5 minutes 30 seconds per kilometer."
 - Ćuti kad si u dobrom tempu. Ne reaguje na svaki skok GPS-a. Učestalost podešavaš.
 
 **3. Plan.** Uneseš cilj (npr. 10 km ispod 50 min, do nekog datuma), koje dane možeš i dan za dugo trčanje.

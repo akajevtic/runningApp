@@ -10,10 +10,16 @@ import { useStore } from '../../ui/useStore.ts';
 
 const tolerances = [5, 10, 15, 20].map((value) => ({ value, label: `${value} sec` }));
 const intervals = [
-  { value: 15, label: '15 sec' },
   { value: 30, label: '30 sec' },
   { value: 60, label: '1 min' },
   { value: 120, label: '2 min' },
+  { value: 300, label: '5 min' },
+];
+const summaries = [
+  { value: 1, label: '1 km' },
+  { value: 2, label: '2 km' },
+  { value: 5, label: '5 km' },
+  { value: 0, label: 'Never' },
 ];
 
 export default function Settings() {
@@ -31,7 +37,6 @@ export default function Settings() {
       <Section>
         <Text style={text.heading}>Voice</Text>
         <Toggle label="Pace advice" value={settings.paceCues} onChange={(paceCues) => update({ paceCues })} />
-        <Toggle label="Every kilometer" value={settings.splits} onChange={(splits) => update({ splits })} />
         <Text style={text.muted}>Speak when pace is off by more than</Text>
         <Choice
           options={tolerances}
@@ -44,10 +49,16 @@ export default function Settings() {
           selected={(value) => value === settings.everySeconds}
           onSelect={(everySeconds) => update({ everySeconds })}
         />
+        <Text style={text.muted}>Time and average pace every</Text>
+        <Choice
+          options={summaries}
+          selected={(value) => value === settings.summaryKm}
+          onSelect={(summaryKm) => update({ summaryKm })}
+        />
         <Button
           label="Test voice"
           quiet
-          onPress={() => void say('Speed up. You are 15 seconds per kilometer too slow.')}
+          onPress={() => void say('Too slow. Go 15 seconds per kilometer faster.')}
         />
       </Section>
       <ImportCard />

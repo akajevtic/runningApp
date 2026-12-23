@@ -3,7 +3,7 @@
 A personal running app for iPhone: set a distance, pace or time, get voice guidance while you run, and follow a plan built from your own runs.
 
 - Set a distance, pace or time. Any two give the third.
-- The voice tells you to speed up or ease off, reads every kilometer and leads intervals, also with the screen locked.
+- The voice speaks only when your pace is off, says by how much, gives time and average pace every 5 km and leads intervals, also with the screen locked.
 - The plan is built from your goal, the days you can run and your past runs. It adapts to missed runs, breaks and how hard runs felt.
 - Import old runs from an Apple Health export or a Strava archive. The same run from both counts once.
 

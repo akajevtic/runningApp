@@ -56,25 +56,45 @@ const steady = (extra: Partial<Step>): Step => ({
   kind: 'run', meters: null, seconds: null, pace: null, ceiling: false, ...extra,
 });
 
-test('on target the voice only reports kilometers', () => {
-  const { texts } = simulate([steady({ meters: 3000, pace: 330 })], [{ seconds: 1000, pace: 330 }]);
+test('on target the voice only gives a summary every 5 km', () => {
+  const { texts } = simulate([steady({ meters: 12_000, pace: 330 })], [{ seconds: 3970, pace: 330 }]);
+  const average = 'Average 5 minutes 30 seconds per kilometer.';
   assert.deepEqual(texts, [
-    '1 kilometer done. Last kilometer 5 minutes 30 seconds. 2 kilometers to go.',
-    '2 kilometers done. Last kilometer 5 minutes 30 seconds. 1 kilometer to go.',
-    'Goal reached. 3 kilometers in 16 minutes 31 seconds.',
+    `5 kilometers in 27 minutes 30 seconds. ${average} 7 kilometers to go.`,
+    `10 kilometers in 55 minutes. ${average} 2 kilometers to go.`,
+    `Goal reached. 12 kilometers in 1 hour 6 minutes. ${average}`,
   ]);
+});
+
+test('the summary distance can be changed or turned off', () => {
+  const said = (summaryKm: number) =>
+    simulate([], [{ seconds: 1400, pace: 330 }], { ...defaultCoachSettings, summaryKm }).texts.length;
+  assert.equal(said(1), 4);
+  assert.equal(said(2), 2);
+  assert.equal(said(0), 0);
+});
+
+test('a goal on a summary kilometer is announced once', () => {
+  const { texts } = simulate([steady({ meters: 5000 })], [{ seconds: 1700, pace: 330 }]);
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /^Goal reached\. 5 kilometers/);
+});
+
+test('a short change of pace is not mentioned', () => {
+  const legs = [{ seconds: 120, pace: 330 }, { seconds: 15, pace: 380 }, { seconds: 120, pace: 330 }];
+  assert.deepEqual(simulate([steady({ pace: 330 })], legs).texts, []);
 });
 
 test('the voice corrects a slow and a fast runner, then confirms', () => {
   const slow = simulate([steady({ pace: 330 })], [{ seconds: 120, pace: 345 }, { seconds: 90, pace: 330 }]);
-  assert.equal(slow.texts[0], 'Speed up. You are 15 seconds per kilometer too slow.');
-  assert.equal(slow.texts.at(-1), 'Good pace.');
-  const fast = simulate([steady({ pace: 330 })], [{ seconds: 60, pace: 300 }]);
-  assert.equal(fast.texts[0], 'Ease off. You are 30 seconds per kilometer too fast.');
+  assert.equal(slow.texts[0], 'Too slow. Go 15 seconds per kilometer faster.');
+  assert.equal(slow.texts.at(-1), 'On pace.');
+  const fast = simulate([steady({ pace: 330 })], [{ seconds: 100, pace: 300 }]);
+  assert.equal(fast.texts[0], 'Too fast. Go 30 seconds per kilometer slower.');
 });
 
 test('corrections respect the chosen interval', () => {
-  const settings = { ...defaultCoachSettings, everySeconds: 60, splits: false };
+  const settings = { ...defaultCoachSettings, everySeconds: 60, summaryKm: 0 };
   const { cues } = simulate([steady({ pace: 330 })], [{ seconds: 300, pace: 370 }], settings);
   assert.ok(cues.length >= 4);
   for (let i = 1; i < cues.length; i++) assert.ok(cues[i].t - cues[i - 1].t >= 60);
@@ -83,7 +103,7 @@ test('corrections respect the chosen interval', () => {
 test('easy runs only warn about going too fast', () => {
   const step = steady({ pace: 360, ceiling: true });
   assert.deepEqual(simulate([step], [{ seconds: 200, pace: 420 }]).texts, []);
-  assert.match(simulate([step], [{ seconds: 60, pace: 320 }]).texts[0], /^Ease off/);
+  assert.match(simulate([step], [{ seconds: 100, pace: 320 }]).texts[0], /^Too fast/);
 });
 
 test('a near stop is not told to speed up', () => {
@@ -100,7 +120,7 @@ test('intervals are announced in order', () => {
   const { texts, coach } = simulate(
     steps,
     [{ seconds: 360, pace: 360 }, { seconds: 232, pace: 290 }, { seconds: 92, pace: 500 }, { seconds: 200, pace: 360 }],
-    { ...defaultCoachSettings, splits: false },
+    { ...defaultCoachSettings, summaryKm: 0 },
   );
   assert.deepEqual(texts.slice(0, 3), [
     'Run 800 meters at 4 minutes 50 seconds per kilometer.',

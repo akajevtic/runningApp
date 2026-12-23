@@ -45,3 +45,9 @@ export function speakDistance(meters: number): string {
   const km = Math.round(meters / 100) / 10;
   return `${km} kilometer${km === 1 ? '' : 's'}`;
 }
+
+export function speakSummary(meters: number, seconds: number): string {
+  const pace = averagePace(meters, seconds);
+  const average = pace === null ? '' : ` Average ${speakPace(pace)}.`;
+  return `${speakDistance(meters)} in ${speakDuration(seconds)}.${average}`;
+}
