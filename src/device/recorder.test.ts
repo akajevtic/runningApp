@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { mock, test } from 'node:test';
 
+import type { ActivityState } from './activity.ts';
+
 const sqlite = new DatabaseSync(':memory:');
 const spoken: string[] = [];
 const appState = { currentState: 'active' };
@@ -59,7 +61,7 @@ mock.module(new URL('./voice.ts', import.meta.url).href, {
   namedExports: { say: async (text: string) => void spoken.push(text) },
 });
 
-const shown: { title: string; distance: string; status: string; runningSince: number | null }[] = [];
+const shown: ActivityState[] = [];
 let onLockScreen = false;
 mock.module(new URL('./activity.ts', import.meta.url).href, {
   namedExports: {
@@ -180,6 +182,31 @@ test('the lock screen follows the run', async () => {
   assert.deepEqual([mine().at(-1)!.status, mine().at(-1)!.runningSince], ['Paused', null]);
   await app.stopRun();
   assert.equal(onLockScreen, false);
+});
+
+test('the lock screen counts down a rest and shows the next part at once', async () => {
+  let app = await launch();
+  const step = { meters: null, seconds: null, pace: null, ceiling: false };
+  await app.startRun('Lock intervals', [
+    { ...step, kind: 'work', meters: 400, pace: 333 },
+    { ...step, kind: 'recover', seconds: 60 },
+    { ...step, kind: 'work', meters: 400, pace: 333 },
+  ]);
+  const mine = () => shown.filter((state) => state.title === 'Lock intervals').at(-1)!;
+  assert.deepEqual([mine().step, mine().stepLeft, mine().stepEnds], ['Fast 1 of 2', '400 m', null]);
+  while (app.getRun()!.coach.step === 0) go(1);
+  assert.equal(mine().step, 'Recover');
+  assert.ok(Math.abs(mine().stepEnds! - Date.now() - 60_000) < 1500);
+  app.pauseRun();
+  assert.equal(mine().stepEnds, null);
+  wait(30);
+  app.continueRun();
+  go(62);
+  assert.equal(mine().step, 'Fast 2 of 2');
+  app = await launch();
+  assert.equal(app.getRun()!.coach.step, 2);
+  assert.equal(app.getRun()!.coach.laps.length, 2);
+  await app.stopRun();
 });
 
 test('the lock screen and the app describe a run the same way', () => {

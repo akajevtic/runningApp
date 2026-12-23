@@ -14,7 +14,7 @@ struct RunLiveActivity: Widget {
     ActivityConfiguration(for: RunActivityAttributes.self) { context in
       VStack(spacing: 10) {
         HStack {
-          Text(context.state.title).foregroundColor(.white.opacity(0.7))
+          Text(context.state.step.isEmpty ? context.state.title : context.state.step).foregroundColor(.white.opacity(0.7))
           Spacer()
           StatusText(state: context.state)
         }
@@ -27,7 +27,7 @@ struct RunLiveActivity: Widget {
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          Text(context.state.title).font(.subheadline).foregroundColor(.white.opacity(0.7))
+          Text(context.state.step.isEmpty ? context.state.title : context.state.step).font(.subheadline).foregroundColor(.white.opacity(0.7))
         }
         DynamicIslandExpandedRegion(.trailing) {
           StatusText(state: context.state).font(.subheadline)
@@ -36,7 +36,11 @@ struct RunLiveActivity: Widget {
           Figures(state: context.state)
         }
       } compactLeading: {
-        Text(context.state.distance).monospacedDigit()
+        if context.state.step.isEmpty {
+          Text(context.state.distance).monospacedDigit()
+        } else {
+          StepLeft(state: context.state).monospacedDigit().frame(maxWidth: 56)
+        }
       } compactTrailing: {
         Text(context.state.pace).monospacedDigit()
       } minimal: {
@@ -60,15 +64,39 @@ struct Figures: View {
 
   var body: some View {
     HStack(alignment: .bottom) {
-      Figure(label: "Time") {
-        if let since = state.runningSince {
-          Text(timerInterval: since...since.addingTimeInterval(86_400), countsDown: false)
-        } else {
-          Text(state.elapsed)
-        }
+      if state.step.isEmpty {
+        Figure(label: "Time") { Elapsed(state: state) }
+        Figure(label: "Pace (/km)") { Text(state.pace) }
+        Figure(label: "Distance (km)") { Text(state.distance) }
+      } else {
+        Figure(label: "Left") { StepLeft(state: state) }
+        Figure(label: "Pace (/km)") { Text(state.pace) }
+        Figure(label: "Time") { Elapsed(state: state) }
       }
-      Figure(label: "Pace (/km)") { Text(state.pace) }
-      Figure(label: "Distance (km)") { Text(state.distance) }
+    }
+  }
+}
+
+struct Elapsed: View {
+  let state: RunActivityAttributes.ContentState
+
+  var body: some View {
+    if let since = state.runningSince {
+      Text(timerInterval: since...since.addingTimeInterval(86_400), countsDown: false)
+    } else {
+      Text(state.elapsed)
+    }
+  }
+}
+
+struct StepLeft: View {
+  let state: RunActivityAttributes.ContentState
+
+  var body: some View {
+    if let ends = state.stepEnds {
+      Text(timerInterval: min(Date(), ends)...ends, countsDown: true)
+    } else {
+      Text(state.stepLeft)
     }
   }
 }

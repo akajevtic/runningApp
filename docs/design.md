@@ -47,10 +47,12 @@ Prava aplikacija, bez App Store-a. Web verzija otpada: GPS na njoj nije pouzdan 
 **3. Plan.** Uneseš cilj (npr. 10 km ispod 50 min, do nekog datuma), koje dane možeš i dan za dugo trčanje.
 - Početna forma se računa iz tvojih skorašnjih trčanja.
 - Većina trčanja je lagana, uz jedno brže i jedno duže nedeljno. Svaka četvrta nedelja je lakša.
-- Brži trening se menja iz nedelje u nedelju: kratki intervali, tempo, duži intervali, tempo u blokovima.
+- Brži trening se menja iz nedelje u nedelju i prati cilj: prvo fartlek, uzbrdo i tempo, pa ponavljanja i piramida, a pred trku tempo trke.
+- Dužine može da zada trkač: lagano i dugo trčanje sada i za 2 do 8 nedelja. Aplikacija upozori ako rast prelazi 10% nedeljno.
+- Trening iz plana se otvara i pokreće dodirom. Tokom intervala ekran i zaključan ekran odbrojavaju deo koji traje.
 - Neka lagana trčanja imaju kratke sprinteve, a neka duga brži kraj.
 - Bez istorije, početna dužina dolazi iz najdužeg trčanja koje sad možeš.
-- Nijedno trčanje nije više od 10% duže od najdužeg u poslednjih 30 dana. U studiji na 5.205 trkača
+- Kad aplikacija sama bira dužine, nijedno trčanje nije više od 10% duže od najdužeg u poslednjih 30 dana. U studiji na 5.205 trkača
   veći skokovi su bili povezani sa više povreda.
 - Ako je cilj nerealan za dati rok, aplikacija to kaže i predloži drugi.
 - Računa se jasnim formulama na telefonu: isti podaci daju isti plan, i za svaki trening piše zašto je tu.

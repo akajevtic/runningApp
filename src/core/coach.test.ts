@@ -122,12 +122,14 @@ test('intervals are announced in order', () => {
     [{ seconds: 360, pace: 360 }, { seconds: 232, pace: 290 }, { seconds: 92, pace: 500 }, { seconds: 200, pace: 360 }],
     { ...defaultCoachSettings, summaryKm: 0 },
   );
-  assert.deepEqual(texts.slice(0, 3), [
+  assert.deepEqual(texts.slice(0, 5), [
     'Run 800 meters at 4 minutes 50 seconds per kilometer.',
+    '100 meters left.',
     'Recover for 1 minute 30 seconds.',
+    '10 seconds.',
     'Cool down. 500 meters, easy.',
   ]);
-  assert.match(texts[3], /^Goal reached\./);
+  assert.match(texts[5], /^Goal reached\./);
   assert.equal(coach.done, true);
 });
 
@@ -155,6 +157,42 @@ test('standing still ends a timed step but gives no pace advice', () => {
     coach = result.coach;
     cues.push(...result.cues);
   }
-  assert.deepEqual(cues, ['Run 800 meters at 4 minutes 50 seconds per kilometer.']);
+  assert.deepEqual(cues, ['10 seconds.', 'Run 800 meters at 4 minutes 50 seconds per kilometer.']);
   assert.equal(coach.pace, null);
+});
+
+test('4 x 400 m is counted, timed and warned before each change', () => {
+  const steps: Step[] = [steady({ kind: 'warmup', meters: 1000 })];
+  for (let i = 0; i < 4; i++) {
+    if (i) steps.push(steady({ kind: 'recover', seconds: 75 }));
+    steps.push(steady({ kind: 'work', meters: 400, pace: 300 }));
+  }
+  steps.push(steady({ kind: 'cooldown', meters: 1000 }));
+  const legs = [{ seconds: 400, pace: 400 }];
+  for (let i = 0; i < 4; i++) {
+    if (i) legs.push({ seconds: 75, pace: 500 });
+    legs.push({ seconds: 120, pace: 300 });
+  }
+  legs.push({ seconds: 420, pace: 400 });
+  const { texts, coach } = simulate(steps, legs, { ...defaultCoachSettings, summaryKm: 0 });
+  const rep = (n: number) => `Fast ${n} of 4. Run 400 meters at 5 minutes per kilometer.`;
+  const rest = ['100 meters left.', 'Recover for 1 minute 15 seconds.', '10 seconds.'];
+  assert.deepEqual(texts.slice(0, -1), [
+    rep(1), ...rest, rep(2), ...rest, rep(3), ...rest, rep(4), '100 meters left.', 'Cool down. 1 kilometer, easy.',
+  ]);
+  assert.match(texts.at(-1)!, /^Goal reached/);
+  const fast = coach.laps.filter((lap) => steps[lap.step].kind === 'work');
+  assert.equal(fast.length, 4);
+  for (const lap of fast) {
+    assert.ok(Math.abs(lap.meters - 400) < 6, `${lap.meters}`);
+    assert.ok(Math.abs(lap.seconds - 120) <= 3, `${lap.seconds}`);
+  }
+});
+
+test('the pace in a fast part does not mix in the rest before it', () => {
+  const steps = [steady({ kind: 'recover', seconds: 60 }), steady({ kind: 'work', meters: 400, pace: 300 })];
+  const right = simulate(steps, [{ seconds: 60, pace: 600 }, { seconds: 85, pace: 300 }]);
+  assert.ok(Math.abs(right.coach.pace! - 300) < 1);
+  const slow = simulate(steps, [{ seconds: 60, pace: 600 }, { seconds: 60, pace: 340 }]);
+  assert.equal(slow.texts.at(-1), 'Too slow. Go 40 seconds per kilometer faster.');
 });

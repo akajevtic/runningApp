@@ -10,5 +10,8 @@ struct RunActivityAttributes: ActivityAttributes {
     var pace: String
     var elapsed: String
     var runningSince: Date?
+    var step: String
+    var stepLeft: String
+    var stepEnds: Date?
   }
 }

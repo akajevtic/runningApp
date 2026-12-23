@@ -8,7 +8,7 @@ import { getHistory } from '../../device/store.ts';
 import { getTraining, resumePlan, today } from '../../device/training.ts';
 import { Button, Section, page, text } from '../../ui/theme.tsx';
 import { useStore } from '../../ui/useStore.ts';
-import { begin, StepList, workoutNames } from '../../ui/workout.tsx';
+import { begin, StepList, workoutName } from '../../ui/workout.tsx';
 
 export default function Today() {
   useStore();
@@ -43,14 +43,14 @@ export default function Today() {
       ) : workout ? (
         <Section>
           <View>
-            <Text style={text.heading}>{workoutNames[workout.kind]}</Text>
+            <Text style={text.heading}>{workoutName(workout)}</Text>
             <Text style={text.figure}>{shortKm(workout.meters)} km</Text>
           </View>
           <StepList steps={workout.steps} />
           <Text style={text.muted}>{workout.why}</Text>
           <Button
             label="Start"
-            onPress={() => begin(workoutNames[workout.kind], workout.steps)}
+            onPress={() => begin(workoutName(workout), workout.steps)}
           />
         </Section>
       ) : (
@@ -60,7 +60,7 @@ export default function Today() {
           </Text>
           {next ? (
             <Text style={text.muted}>
-              Next: {workoutNames[next.kind].toLowerCase()}, {shortKm(next.meters)} km on {formatDay(next.date)}.
+              Next: {workoutName(next).toLowerCase()}, {shortKm(next.meters)} km on {formatDay(next.date)}.
             </Text>
           ) : (
             <>

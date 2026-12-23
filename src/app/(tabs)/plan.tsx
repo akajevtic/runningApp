@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { formatDay, fromDay, localDay, mondayOf, toDay } from '../../core/days.ts';
 import { formatClock, shortKm } from '../../core/format.ts';
@@ -8,7 +8,7 @@ import { getHistory } from '../../device/store.ts';
 import { deleteGoal, getPast, getTraining, pausePlan, resumePlan, today } from '../../device/training.ts';
 import { Button, Section, colors, page, text } from '../../ui/theme.tsx';
 import { useStore } from '../../ui/useStore.ts';
-import { workoutNames, workoutSummary } from '../../ui/workout.tsx';
+import { workoutName, workoutSummary } from '../../ui/workout.tsx';
 
 export default function Plan() {
   useStore();
@@ -120,18 +120,23 @@ export default function Plan() {
 function Row({ workout, done, missed }: { workout: Workout; done: boolean; missed: boolean }) {
   const status = done ? 'Done' : missed ? 'Missed' : workoutSummary(workout);
   return (
-    <View style={styles.row}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push(`/workout/${workout.date}`)}
+      style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}
+    >
       <Text style={[text.muted, { width: 84 }]}>{formatDay(workout.date)}</Text>
       <View style={{ flex: 1 }}>
-        <Text style={text.body}>{workoutNames[workout.kind]}</Text>
+        <Text style={text.body}>{workoutName(workout)}</Text>
         <Text style={[text.muted, done && { color: colors.good }]}>{status}</Text>
       </View>
       <Text style={text.number}>{shortKm(workout.meters)} km</Text>
-    </View>
+      <Text style={text.muted}>›</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
-  row: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 },
 });

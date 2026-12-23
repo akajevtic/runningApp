@@ -3,6 +3,7 @@ import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
 import { formatDay, localDay } from '../../core/days.ts';
 import { averagePace, formatClock, formatKm, formatPace } from '../../core/format.ts';
+import { stepLabel } from '../../core/goal.ts';
 import { liveMeters } from '../../core/track.ts';
 import { deleteRun, loadRun, movingSeconds, type RunState } from '../../device/recorder.ts';
 import { setEffort } from '../../device/store.ts';
@@ -10,7 +11,7 @@ import { voiceStats } from '../../device/voice.ts';
 import { RouteMap } from '../../ui/RouteMap.tsx';
 import { Button, Section, Choice, page, Stat, text } from '../../ui/theme.tsx';
 import { useStore } from '../../ui/useStore.ts';
-import { showError } from '../../ui/workout.tsx';
+import { lapText, showError } from '../../ui/workout.tsx';
 
 const efforts = Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
 
@@ -24,6 +25,8 @@ export default function RunDetail() {
   const meters = liveMeters(run.track);
   const seconds = movingSeconds(run);
   const laps = run.coach.splits.map((end, i) => end - (run.coach.splits[i - 1] ?? 0));
+
+  const fastLaps = run.steps.length > 1 ? run.coach.laps.filter((lap) => run.steps[lap.step].kind === 'work') : [];
 
   function confirmDelete() {
     Alert.alert('Delete this run?', 'This cannot be undone.', [
@@ -66,6 +69,18 @@ export default function RunDetail() {
           onSelect={(value) => setEffort(run.id, value)}
         />
       </Section>
+
+      {fastLaps.length > 0 && (
+        <Section>
+          <Text style={text.heading}>Fast parts</Text>
+          {fastLaps.map((lap) => (
+            <View key={lap.step} style={styles.lap}>
+              <Text style={text.muted}>{stepLabel(run.steps, lap.step)}</Text>
+              <Text style={text.number}>{lapText(lap)}</Text>
+            </View>
+          ))}
+        </Section>
+      )}
 
       {laps.length > 0 && (
         <Section>

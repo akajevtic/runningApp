@@ -9,6 +9,9 @@ struct RunActivityState: Record {
   @Field var pace: String = ""
   @Field var elapsed: String = ""
   @Field var runningSince: Double? = nil
+  @Field var step: String = ""
+  @Field var stepLeft: String = ""
+  @Field var stepEnds: Double? = nil
 
   var content: ActivityContent<RunActivityAttributes.ContentState> {
     ActivityContent(
@@ -19,7 +22,10 @@ struct RunActivityState: Record {
         distance: distance,
         pace: pace,
         elapsed: elapsed,
-        runningSince: runningSince.map { Date(timeIntervalSince1970: $0 / 1000) }
+        runningSince: runningSince.map { Date(timeIntervalSince1970: $0 / 1000) },
+        step: step,
+        stepLeft: stepLeft,
+        stepEnds: stepEnds.map { Date(timeIntervalSince1970: $0 / 1000) }
       ),
       staleDate: nil
     )

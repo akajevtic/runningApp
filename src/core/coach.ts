@@ -1,5 +1,5 @@
 import { speakDistance, speakDuration, speakPace, speakSummary } from './format.ts';
-import { describeStep, type Step } from './goal.ts';
+import { announceStep, type Step } from './goal.ts';
 
 export type CoachSettings = {
   tolerance: number;
@@ -17,6 +17,8 @@ export const defaultCoachSettings: CoachSettings = {
 
 type Sample = { s: number; m: number };
 
+export type Lap = { step: number; meters: number; seconds: number };
+
 export type Coach = {
   steps: Step[];
   step: number;
@@ -28,6 +30,8 @@ export type Coach = {
   lastPaceCue: number;
   corrected: boolean;
   splits: number[];
+  laps: Lap[];
+  warned: boolean;
 };
 
 const WINDOW_S = 40;
@@ -35,7 +39,10 @@ const MIN_WINDOW_S = 20;
 const MIN_WINDOW_M = 30;
 const SILENCE_RESETS_S = 10;
 const OFF_TARGET_FOR_S = 45;
+const REP_OFF_TARGET_FOR_S = 15;
 const SETTLE_S = 30;
+const WARN_S = 10;
+const WARN_M = 100;
 
 export function startCoach(steps: Step[]): Coach {
   return {
@@ -49,6 +56,8 @@ export function startCoach(steps: Step[]): Coach {
     lastPaceCue: -Infinity,
     corrected: false,
     splits: [],
+    laps: [],
+    warned: false,
   };
 }
 
@@ -89,17 +98,26 @@ export function tick(
 
   const step = currentStep(coach);
   if (step && stepIsOver(coach, step, meters, seconds)) {
+    coach.laps = [
+      ...coach.laps,
+      { step: coach.step, meters: meters - coach.from.m, seconds: seconds - coach.from.s },
+    ];
     coach.step++;
     coach.from = { s: seconds, m: meters };
     coach.offSince = null;
     coach.corrected = false;
-    const next = coach.steps[coach.step];
-    if (next) {
-      cues.push(describeStep(next));
+    coach.warned = false;
+    if (coach.steps[coach.step]) {
+      coach.samples = moved ? [{ s: seconds, m: meters }] : [];
+      coach.pace = null;
+      cues.push(announceStep(coach.steps, coach.step));
     } else {
       coach.done = true;
       cues.push(`Goal reached. ${speakSummary(meters, seconds)}`);
     }
+  } else if (step && !coach.warned && nearlyOver(coach, step, meters, seconds)) {
+    coach.warned = true;
+    cues.push(step.meters === null ? `${WARN_S} seconds.` : `${WARN_M} meters left.`);
   }
 
   const km = Math.floor(meters / 1000);
@@ -130,7 +148,7 @@ export function tick(
     } else {
       coach.offSince ??= seconds;
       const due =
-        seconds - coach.offSince >= OFF_TARGET_FOR_S &&
+        seconds - coach.offSince >= (isRep(coach) ? REP_OFF_TARGET_FOR_S : OFF_TARGET_FOR_S) &&
         seconds - coach.lastPaceCue >= settings.everySeconds;
       if (due && !cues.length) {
         const by = Math.max(5, Math.round(Math.abs(off) / 5) * 5);
@@ -157,6 +175,14 @@ function paceOver(samples: Sample[]): number | null {
   const s = last.s - first.s;
   const m = last.m - first.m;
   return s >= MIN_WINDOW_S && m >= MIN_WINDOW_M ? (s / m) * 1000 : null;
+}
+
+const isRep = (coach: Coach) => coach.steps.length > 1 && currentStep(coach)?.kind === 'work';
+
+function nearlyOver(coach: Coach, step: Step, meters: number, seconds: number): boolean {
+  const left = stepLeft(coach, meters, seconds)!;
+  if (step.kind === 'recover') return left.seconds !== null && step.seconds! >= 30 && left.seconds <= WARN_S;
+  return isRep(coach) && left.meters !== null && step.meters! >= 400 && left.meters <= WARN_M;
 }
 
 function stepIsOver(coach: Coach, step: Step, meters: number, seconds: number): boolean {

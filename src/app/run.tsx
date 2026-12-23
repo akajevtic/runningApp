@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { currentStep, paceLabels, paceStatus, stepLeft } from '../core/coach.ts';
 import { averagePace, formatClock, formatKm, formatPace } from '../core/format.ts';
+import { amount, stepLabel, type Step } from '../core/goal.ts';
 import { liveMeters } from '../core/track.ts';
 import {
   continueRun,
@@ -18,7 +19,7 @@ import {
 import { getCoachSettings } from '../device/store.ts';
 import { Button, colors, Stat, text } from '../ui/theme.tsx';
 import { useStore } from '../ui/useStore.ts';
-import { amount, showError, stepNames, stepText } from '../ui/workout.tsx';
+import { lapText, showError, stepText } from '../ui/workout.tsx';
 
 export default function Run() {
   useStore();
@@ -69,32 +70,36 @@ export default function Run() {
         <Text style={[text.title, { color: status.color }]}>{status.label}</Text>
       </View>
 
-      <View>
-        <Text style={styles.distance} adjustsFontSizeToFit numberOfLines={1}>
-          {formatKm(meters)}
-        </Text>
-        <Text style={text.muted}>kilometers</Text>
-      </View>
-
-      <View style={styles.row}>
-        <Stat value={formatClock(seconds)} label="time" />
-        <Stat value={formatPace(paused ? null : run.coach.pace)} label="pace now" />
-        <Stat value={formatPace(averagePace(meters, seconds))} label="average" />
-      </View>
-
-      <View style={styles.target}>
-        {step && left ? (
-          <>
-            <Text style={text.muted}>
-              {run.steps.length > 1 ? `${stepNames[step.kind]}, step ${run.coach.step + 1} of ${run.steps.length}` : 'Target'}
+      {step && left && run.steps.length > 1 ? (
+        <Interval run={run} step={step} left={left} meters={meters} seconds={seconds} paused={paused} />
+      ) : (
+        <>
+          <View>
+            <Text style={styles.distance} adjustsFontSizeToFit numberOfLines={1}>
+              {formatKm(meters)}
             </Text>
-            <Text style={text.heading}>{stepText(step)}</Text>
-            {amount(left) !== '' && <Text style={text.body}>{amount(left)} to go</Text>}
-          </>
-        ) : (
-          <Text style={text.heading}>{run.steps.length ? 'Goal reached' : 'Free run'}</Text>
-        )}
-      </View>
+            <Text style={text.muted}>kilometers</Text>
+          </View>
+
+          <View style={styles.row}>
+            <Stat value={formatClock(seconds)} label="time" />
+            <Stat value={formatPace(paused ? null : run.coach.pace)} label="pace now" />
+            <Stat value={formatPace(averagePace(meters, seconds))} label="average" />
+          </View>
+
+          <View style={styles.target}>
+            {step && left ? (
+              <>
+                <Text style={text.muted}>Target</Text>
+                <Text style={text.heading}>{stepText(step)}</Text>
+                {amount(left) !== '' && <Text style={text.body}>{amount(left)} to go</Text>}
+              </>
+            ) : (
+              <Text style={text.heading}>{run.steps.length ? 'Goal reached' : 'Free run'}</Text>
+            )}
+          </View>
+        </>
+      )}
 
       <View style={{ gap: 12 }}>
         <Button label={paused ? 'Resume' : 'Pause'} onPress={paused ? continueRun : pauseRun} />
@@ -102,6 +107,63 @@ export default function Run() {
       </View>
     </View>
   );
+}
+
+function Interval({
+  run,
+  step,
+  left,
+  meters,
+  seconds,
+  paused,
+}: {
+  run: RunState;
+  step: Step;
+  left: Step;
+  meters: number;
+  seconds: number;
+  paused: boolean;
+}) {
+  const { coach, steps } = run;
+  const next = steps[coach.step + 1];
+  const last = coach.laps.findLast((lap) => steps[lap.step].kind === 'work');
+  return (
+    <>
+      <View style={{ gap: 12 }}>
+        <View style={styles.progress}>
+          {steps.map((_, i) => (
+            <View key={i} style={[styles.segment, i <= coach.step && { backgroundColor: colors.text }]} />
+          ))}
+        </View>
+        <Text style={text.title}>{stepLabel(steps, coach.step)}</Text>
+        <Text style={styles.distance} adjustsFontSizeToFit numberOfLines={1}>
+          {countdown(left)}
+        </Text>
+        <Text style={text.muted}>left of {stepText(step)}</Text>
+      </View>
+
+      <View style={styles.row}>
+        <Stat value={formatClock(seconds - coach.from.s)} label="this part" />
+        <Stat value={formatPace(paused ? null : coach.pace)} label="pace now" />
+      </View>
+      <View style={styles.row}>
+        <Stat value={formatClock(seconds)} label="total time" />
+        <Stat value={formatKm(meters)} label="total km" />
+      </View>
+
+      <View style={styles.target}>
+        <Text style={text.heading}>
+          {next ? `Next: ${stepLabel(steps, coach.step + 1)}, ${stepText(next)}` : 'Last part'}
+        </Text>
+        {last && <Text style={text.muted}>Last fast part: {lapText(last)}</Text>}
+      </View>
+    </>
+  );
+}
+
+function countdown(left: Step): string {
+  if (left.seconds !== null) return formatClock(Math.ceil(left.seconds));
+  return left.meters !== null && left.meters >= 950 ? `${formatKm(left.meters)} km` : amount(left);
 }
 
 function describePace(run: RunState) {
@@ -119,6 +181,8 @@ const styles = StyleSheet.create({
   },
   distance: { color: colors.text, fontSize: 112, fontWeight: '600', letterSpacing: -5, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', gap: 12 },
+  progress: { flexDirection: 'row', gap: 3 },
+  segment: { flex: 1, height: 4, backgroundColor: colors.line },
   target: {
     borderColor: colors.line,
     borderTopWidth: StyleSheet.hairlineWidth,

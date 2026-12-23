@@ -8,6 +8,9 @@ export type ActivityState = {
   pace: string;
   elapsed: string;
   runningSince: number | null;
+  step: string;
+  stepLeft: string;
+  stepEnds: number | null;
 };
 
 type Native = {

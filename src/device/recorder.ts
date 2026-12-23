@@ -7,9 +7,9 @@ import {
 } from 'expo-location/next';
 import { AppState } from 'react-native';
 
-import { forgetPace, paceLabels, paceStatus, startCoach, tick, type Coach } from '../core/coach.ts';
+import { currentStep, forgetPace, paceLabels, paceStatus, startCoach, stepLeft, tick, type Coach } from '../core/coach.ts';
 import { formatClock, formatKm, formatPace, speakSummary } from '../core/format.ts';
-import { describeStep, type Step } from '../core/goal.ts';
+import { amount, announceStep, stepLabel, type Step } from '../core/goal.ts';
 import { addFix, breakTrack, emptyTrack, liveMeters, type Fix, type Track } from '../core/track.ts';
 import { endActivity, startActivity, updateActivity, type ActivityState } from './activity.ts';
 import { changed, db, getCoachSettings } from './store.ts';
@@ -107,7 +107,7 @@ export async function startRun(title = 'Run', steps: Step[] = []): Promise<void>
   startTimer();
   startActivity(activityState(current));
   const planned = steps[0] && (steps[0].meters ?? steps[0].seconds ?? steps[0].pace) !== null;
-  void say(planned ? `Run started. ${describeStep(steps[0])}` : 'Run started.');
+  void say(planned ? `Run started. ${announceStep(steps, 0)}` : 'Run started.');
   changed();
 }
 
@@ -179,8 +179,9 @@ function record(fix: Fix) {
   );
   if (background) current.backgroundFixes++;
   lastFixAt = Date.now();
+  const { step } = current.coach;
   speak(advance(current, fix));
-  refreshActivity(current);
+  refreshActivity(current, current.coach.step !== step);
 }
 
 function advance(run: RunState, fix: Fix): string[] {
@@ -203,8 +204,8 @@ function speak(cues: string[]) {
   if (cues.length) void say(cues.join(' '));
 }
 
-function refreshActivity(run: RunState) {
-  if (Date.now() - activityAt < ACTIVITY_MS) return;
+function refreshActivity(run: RunState, now: boolean) {
+  if (!now && Date.now() - activityAt < ACTIVITY_MS) return;
   activityAt = Date.now();
   updateActivity(activityState(run));
 }
@@ -213,14 +214,19 @@ function activityState(run: RunState): ActivityState {
   const seconds = movingSeconds(run);
   const paused = isPaused(run);
   const pace = paused ? null : paceStatus(run.coach, getCoachSettings().tolerance);
+  const meters = liveMeters(run.track);
+  const left = run.steps.length > 1 && currentStep(run.coach) ? stepLeft(run.coach, meters, seconds) : null;
   return {
     title: run.title,
     status: paused ? 'Paused' : pace === null ? '' : paceLabels[pace],
     offPace: pace === 'fast' || pace === 'slow',
-    distance: formatKm(liveMeters(run.track)),
+    distance: formatKm(meters),
     pace: formatPace(paused ? null : run.coach.pace),
     elapsed: formatClock(seconds),
     runningSince: paused ? null : Date.now() - seconds * 1000,
+    step: left ? stepLabel(run.steps, run.coach.step) : '',
+    stepLeft: left ? amount(left) : '',
+    stepEnds: paused || left?.seconds == null ? null : Date.now() + left.seconds * 1000,
   };
 }
 
@@ -231,9 +237,10 @@ function startTimer() {
     const { coach, cues } = tick(
       current.coach, liveMeters(current.track), movingSeconds(current), getCoachSettings(), false,
     );
+    const newStep = coach.step !== current.coach.step;
     current.coach = coach;
     speak(cues);
-    refreshActivity(current);
+    refreshActivity(current, newStep);
   }, 1000);
 }
 

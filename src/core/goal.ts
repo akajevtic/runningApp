@@ -1,4 +1,4 @@
-import { speakDistance, speakDuration, speakPace } from './format.ts';
+import { formatClock, shortKm, speakDistance, speakDuration, speakPace } from './format.ts';
 
 export type GoalField = 'meters' | 'pace' | 'seconds';
 export type Goal = Record<GoalField, number | null>;
@@ -35,6 +35,34 @@ export function goalSteps(goal: Goal, edited: GoalField[]): Step[] {
       ceiling: false,
     },
   ];
+}
+
+export const stepNames: Record<Step['kind'], string> = {
+  run: 'Run',
+  warmup: 'Warm up',
+  work: 'Fast',
+  recover: 'Recover',
+  cooldown: 'Cool down',
+};
+
+export function amount(step: Pick<Step, 'meters' | 'seconds'>): string {
+  if (step.meters !== null && step.meters < 950) return `${Math.round(step.meters / 10) * 10} m`;
+  if (step.meters !== null) return `${shortKm(step.meters)} km`;
+  return step.seconds === null ? '' : formatClock(step.seconds);
+}
+
+export function stepLabel(steps: Step[], index: number): string {
+  const step = steps[index];
+  const total = steps.filter((other) => other.kind === 'work').length;
+  if (step.kind !== 'work' || total < 2) return stepNames[step.kind];
+  const nth = steps.slice(0, index + 1).filter((other) => other.kind === 'work').length;
+  return `${stepNames.work} ${nth} of ${total}`;
+}
+
+export function announceStep(steps: Step[], index: number): string {
+  const label = stepLabel(steps, index);
+  const text = describeStep(steps[index]);
+  return label === stepNames[steps[index].kind] ? text : `${label}. ${text}`;
 }
 
 export function describeStep(step: Step): string {

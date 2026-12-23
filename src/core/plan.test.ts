@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { addDays, fromDay, mondayOf, toDay, weekday } from './days.ts';
 import { estimateFitness, raceSeconds, trainingPaces, vdot, type Past } from './fitness.ts';
-import { buildPlan, checkGoal, keepPast, longestRecent, type PlanGoal, type Workout } from './plan.ts';
+import { buildPlan, checkGoal, keepPast, longestRecent, weeklyGrowth, type PlanGoal, type Workout } from './plan.ts';
 
 const today = '2026-12-23';
 
@@ -235,4 +235,66 @@ test('the plan does not shrink or slow down after the first easy run', () => {
   assert.equal(after.find((w) => w.kind !== 'easy')!.pace, before.find((w) => w.kind !== 'easy')!.pace);
   assert.ok(weekTotals(after)[0] >= weekTotals(before)[0] * 0.9);
   assert.equal(estimateFitness(past, later, null), null);
+});
+
+test('hard runs follow the goal and never repeat two weeks in a row', () => {
+  const names = (meters: number, targetSeconds: number, span = 95) =>
+    buildPlan(goal({ meters, targetSeconds, longest: 8000, raceDate: addDays(today, span) }), [], today)
+      .filter((w) => w.kind === 'tempo' || w.kind === 'intervals')
+      .map((w) => w.name!);
+  for (const [meters, seconds] of [[5000, 1500], [10_000, 3000], [21_097, 6900], [42_195, 14_400]]) {
+    const list = names(meters, seconds);
+    assert.ok(new Set(list).size >= 7, `${meters}: ${list}`);
+    for (let span = 45; span < 200; span += 7) {
+      const other = names(meters, seconds, span);
+      assert.ok(other.every((name, i) => name !== other[i - 1]), `${meters}, ${span} days: ${other}`);
+    }
+    assert.ok(list.slice(-5).includes('Race pace'), `${meters}: ${list}`);
+  }
+  assert.notDeepEqual(names(5000, 1500), names(21_097, 6900));
+});
+
+test('every hard run adds up to its distance and has rests that fit', () => {
+  for (const meters of [5000, 10_000, 21_097]) {
+    for (const longest of [4000, 5000, 9000, 14_000]) {
+      const plan = buildPlan(goal({ meters, longest, targetSeconds: meters * 0.33 }), [], today);
+      for (const w of plan.filter((item) => item.kind === 'tempo' || item.kind === 'intervals')) {
+        const total = w.steps.reduce(
+          (sum, step) =>
+            sum + (step.meters ?? step.seconds! * (step.kind === 'recover' ? 2.5 : 1000 / (step.pace ?? w.pace))),
+          0,
+        );
+        assert.ok(Math.abs(total - w.meters) <= 100, `${w.name} ${total} ${w.meters}`);
+        assert.equal(w.steps[0].kind, 'warmup');
+        assert.equal(w.steps.at(-1)!.kind, 'cooldown');
+        assert.ok(w.steps.every((step) => step.meters === null || step.meters >= 200));
+        assert.ok(w.steps.every((step, i) => step.kind !== 'recover' || w.steps[i + 1].kind === 'work'));
+      }
+    }
+  }
+});
+
+test('your own distances are used exactly and keep growing', () => {
+  const own = { from: today, weeks: 2, easy: 5000, long: 7000, easyLater: 7000, longLater: 10_000 };
+  const plan = training(
+    buildPlan(goal({ meters: 5000, targetSeconds: 1500, own, raceDate: addDays(today, 95) }), [], today),
+  );
+  const of = (week: number, kinds: string[]) =>
+    plan.find((w) => mondayOf(toDay(w.date)) === mondayOf(toDay(today)) + week * 7 && kinds.includes(w.kind))!.meters;
+  assert.equal(of(0, ['long']), 7000);
+  assert.equal(of(1, ['long']), 8500);
+  assert.equal(of(2, ['long']), 10_000);
+  assert.equal(of(2, ['easy', 'strides']), 7000);
+  assert.ok(of(3, ['long']) < of(2, ['long']));
+  assert.ok(of(6, ['long']) > 11_000 && of(6, ['easy', 'strides']) > 7500);
+  assert.ok(plan.every((w) => w.meters <= 13_000));
+  assert.ok(Math.abs(weeklyGrowth(own) - 0.214) < 0.001);
+});
+
+test('your own distances wait for you when you do not run', () => {
+  const own = { from: today, weeks: 2, easy: 5000, long: 7000, easyLater: 7000, longLater: 10_000 };
+  const mine = goal({ meters: 5000, own, raceDate: addDays(today, 95) });
+  const later = addDays(today, 40);
+  const long = training(buildPlan(mine, [], later)).find((w) => w.kind === 'long')!;
+  assert.ok(long.meters <= 8500, `${long.meters}`);
 });

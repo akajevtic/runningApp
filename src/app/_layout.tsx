@@ -30,6 +30,7 @@ export default function RootLayout() {
         />
         <Stack.Screen name="custom" options={{ title: 'Custom run', presentation: 'modal' }} />
         <Stack.Screen name="goal" options={{ title: 'Your goal', presentation: 'modal' }} />
+        <Stack.Screen name="workout/[date]" options={{ title: 'Workout' }} />
         <Stack.Screen name="history/[id]" options={{ title: 'Run' }} />
       </Stack>
     </ThemeProvider>

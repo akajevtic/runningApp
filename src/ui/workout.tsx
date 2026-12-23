@@ -1,13 +1,14 @@
 import { Alert, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
-import { formatClock, formatPace, shortKm } from '../core/format.ts';
-import type { Step } from '../core/goal.ts';
+import type { Lap } from '../core/coach.ts';
+import { averagePace, formatClock, formatPace } from '../core/format.ts';
+import { amount, stepNames, type Step } from '../core/goal.ts';
 import type { Workout } from '../core/plan.ts';
 import { startRun } from '../device/recorder.ts';
 import { text } from './theme.tsx';
 
-export const workoutNames: Record<Workout['kind'], string> = {
+const workoutNames: Record<Workout['kind'], string> = {
   easy: 'Easy run',
   strides: 'Easy run + sprints',
   long: 'Long run',
@@ -16,49 +17,62 @@ export const workoutNames: Record<Workout['kind'], string> = {
   race: 'Race day',
 };
 
-export const stepNames: Record<Step['kind'], string> = {
-  run: 'Run',
-  warmup: 'Warm up',
-  work: 'Fast',
-  recover: 'Recover',
-  cooldown: 'Cool down',
-};
-
-export function amount(step: Pick<Step, 'meters' | 'seconds'>): string {
-  if (step.meters !== null && step.meters < 950) return `${Math.round(step.meters / 10) * 10} m`;
-  if (step.meters !== null) return `${shortKm(step.meters)} km`;
-  return step.seconds === null ? '' : formatClock(step.seconds);
-}
-
 export function stepText(step: Step): string {
   const pace = step.pace === null ? '' : `${step.ceiling ? 'no faster than ' : ''}${formatPace(step.pace)} /km`;
   return [amount(step), pace].filter(Boolean).join(' · ') || 'No target';
 }
 
+export function lapText({ meters, seconds }: Lap): string {
+  const pace = averagePace(meters, seconds);
+  return `${amount({ meters, seconds })} in ${formatClock(Math.round(seconds))}${pace === null ? '' : `, ${formatPace(pace)} /km`}`;
+}
+
+export const workoutName = ({ name, kind }: Workout) => name ?? workoutNames[kind];
+
+function fastGroups(steps: Step[]): { step: Step; count: number }[] {
+  const groups: { step: Step; count: number }[] = [];
+  for (const step of steps.filter(({ kind }) => kind === 'work')) {
+    const last = groups.at(-1);
+    if (last && last.step.meters === step.meters && last.step.seconds === step.seconds && last.step.pace === step.pace) {
+      last.count++;
+    } else {
+      groups.push({ step, count: 1 });
+    }
+  }
+  return groups;
+}
+
+const times = (count: number, step: Step) => `${count > 1 ? `${count} × ` : ''}${amount(step)}`;
+
 export function workoutSummary({ kind, pace, steps }: Workout): string {
   const base = `${formatPace(pace)} /km`;
-  const fast = steps.filter((step) => step.kind === 'work');
-  if (!fast.length) return base;
-  const size = `${fast.length > 1 ? `${fast.length} × ` : ''}${amount(fast[0])}`;
-  if (kind === 'strides') return `${base}, then ${fast.length} sprints`;
-  if (kind === 'long') return `${base}, last ${size} at ${formatPace(fast[0].pace)}`;
-  return `${size} at ${base}`;
+  const groups = fastGroups(steps);
+  if (!groups.length) return base;
+  const [{ step, count }] = groups;
+  if (kind === 'strides') return `${base}, then ${count} sprints`;
+  if (kind === 'long') return `${base}, last ${amount(step)} at ${formatPace(step.pace)}`;
+  if (groups.length > 1) return groups.map((group) => times(group.count, group.step)).join(', ');
+  return step.pace === null ? `${times(count, step)} hard` : `${times(count, step)} at ${base}`;
 }
 
 export function StepList({ steps }: { steps: Step[] }) {
-  const reps = steps.filter((step) => step.kind === 'work').length;
-  const rows = steps.filter(
-    (step, i) => steps.findIndex((other) => other.kind === step.kind) === i,
-  );
+  const first = steps.findIndex((step) => step.kind === 'work');
+  const rest = steps.find((step) => step.kind === 'recover');
+  const rows = [
+    ...steps.slice(0, first < 0 ? steps.length : first).map((step) => ({ name: stepNames[step.kind], value: stepText(step) })),
+    ...fastGroups(steps).map(({ step, count }) => ({
+      name: `${stepNames.work}${count > 1 ? ` ×${count}` : ''}`,
+      value: stepText(step),
+    })),
+    ...(rest ? [{ name: 'Recover between', value: stepText(rest) }] : []),
+    ...steps.filter((step) => step.kind === 'cooldown').map((step) => ({ name: stepNames.cooldown, value: stepText(step) })),
+  ];
   return (
     <View style={{ gap: 4 }}>
-      {rows.map((step) => (
-        <View key={step.kind} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-          <Text style={text.muted}>
-            {stepNames[step.kind]}
-            {step.kind === 'work' && reps > 1 ? ` ×${reps}` : ''}
-          </Text>
-          <Text style={text.number}>{stepText(step)}</Text>
+      {rows.map(({ name, value }, i) => (
+        <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+          <Text style={text.muted}>{name}</Text>
+          <Text style={text.number}>{value}</Text>
         </View>
       ))}
     </View>
