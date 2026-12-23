@@ -48,7 +48,13 @@ jobs:
             -workspace ios/Running.xcworkspace -scheme Running \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
-            | tee build.log | grep -E '(error|warning: unre|BUILD)' || { tail -n 80 build.log; exit 1; }
+            | tee build.log | grep -E '(error|warning: unre|BUILD)' || {
+              tail -n 80 build.log
+              { grep -E 'error:|Undefined symbol|ld: ' build.log | sort -u | head -n 25; grep -A 8 'build commands failed' build.log; } \
+                | cut -c1-400 > errors.txt
+              echo "::error::$(awk '{gsub(/%/,"%25"); printf "%s%%0A", $0}' errors.txt)"
+              exit 1
+            }
       - name: Package
         run: |
           mkdir Payload
