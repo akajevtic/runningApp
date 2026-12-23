@@ -2,6 +2,11 @@
 
 Odobreno 22.12.2026. Izmena posle odobrenja: izvor podataka (vidi „Odakle podaci").
 
+**Stanje 23.12.2026:** napravljene su tačke 1 do 4 (cilj, glas, plan, prilagođavanje) i uvoz fajlova iz Apple Health i Strave.
+Direktno čitanje Apple Health-a je izbačeno, jer ne radi uz besplatan nalog. Ostaju trka protiv sebe i procena trke.
+
+**Izgled:** crno-belo, tanke linije umesto kartica, prati svetlu ili tamnu temu telefona. Zelena i crvena samo za tempo i poruke o cilju.
+
 ## Context
 
 Želiš svoju aplikaciju za trčanje na iPhone-u, u stilu Runna + Strava, cela na engleskom.

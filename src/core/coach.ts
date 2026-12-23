@@ -1,0 +1,183 @@
+import { speakDistance, speakDuration, speakPace } from './format.ts';
+import { describeStep, type Step } from './goal.ts';
+
+export type CoachSettings = {
+  tolerance: number;
+  everySeconds: number;
+  paceCues: boolean;
+  splits: boolean;
+};
+
+export const defaultCoachSettings: CoachSettings = {
+  tolerance: 10,
+  everySeconds: 30,
+  paceCues: true,
+  splits: true,
+};
+
+type Sample = { s: number; m: number };
+
+export type Coach = {
+  steps: Step[];
+  step: number;
+  from: Sample;
+  done: boolean;
+  samples: Sample[];
+  pace: number | null;
+  offSince: number | null;
+  lastPaceCue: number;
+  corrected: boolean;
+  splits: number[];
+};
+
+const WINDOW_S = 40;
+const MIN_WINDOW_S = 20;
+const MIN_WINDOW_M = 30;
+const SILENCE_RESETS_S = 10;
+const OFF_TARGET_FOR_S = 10;
+const SETTLE_S = 30;
+
+export function startCoach(steps: Step[]): Coach {
+  return {
+    steps,
+    step: 0,
+    from: { s: 0, m: 0 },
+    done: false,
+    samples: [],
+    pace: null,
+    offSince: null,
+    lastPaceCue: -Infinity,
+    corrected: false,
+    splits: [],
+  };
+}
+
+export function currentStep(coach: Coach): Step | null {
+  return coach.done ? null : (coach.steps[coach.step] ?? null);
+}
+
+export function stepLeft(coach: Coach, meters: number, seconds: number): Step | null {
+  const step = currentStep(coach);
+  if (!step) return null;
+  return {
+    ...step,
+    meters: step.meters === null ? null : Math.max(0, step.meters - (meters - coach.from.m)),
+    seconds: step.seconds === null ? null : Math.max(0, step.seconds - (seconds - coach.from.s)),
+  };
+}
+
+export function forgetPace(coach: Coach): Coach {
+  return { ...coach, samples: [], pace: null, offSince: null };
+}
+
+export function tick(
+  before: Coach,
+  meters: number,
+  seconds: number,
+  settings: CoachSettings,
+  moved = true,
+): { coach: Coach; cues: string[] } {
+  const coach = { ...before, splits: [...before.splits] };
+  const cues: string[] = [];
+
+  const last = coach.samples.at(-1);
+  if (last && seconds - last.s > SILENCE_RESETS_S) coach.samples = [];
+  if (moved) {
+    coach.samples = [...coach.samples.filter((p) => seconds - p.s <= WINDOW_S), { s: seconds, m: meters }];
+  }
+  coach.pace = paceOver(coach.samples);
+
+  const step = currentStep(coach);
+  if (step && stepIsOver(coach, step, meters, seconds)) {
+    coach.step++;
+    coach.from = { s: seconds, m: meters };
+    coach.offSince = null;
+    coach.corrected = false;
+    const next = coach.steps[coach.step];
+    if (next) {
+      cues.push(describeStep(next));
+    } else {
+      coach.done = true;
+      cues.push(`Goal reached. ${speakDistance(meters)} in ${speakDuration(seconds)}.`);
+    }
+  }
+
+  const km = Math.floor(meters / 1000);
+  if (km > coach.splits.length) {
+    const start = last ?? { s: coach.splits.at(-1) ?? 0, m: coach.splits.length * 1000 };
+    while (coach.splits.length < km) {
+      const mark = (coach.splits.length + 1) * 1000;
+      coach.splits.push(start.s + ((mark - start.m) / (meters - start.m)) * (seconds - start.s));
+    }
+    const lapSeconds = coach.splits[km - 1] - (coach.splits[km - 2] ?? 0);
+    if (settings.splits && !cues.length) {
+      cues.push(
+        [
+          `${speakDistance(km * 1000)} done.`,
+          `Last kilometer ${speakDuration(lapSeconds)}.`,
+          remaining(coach, meters, seconds),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+    }
+  }
+
+  const target = currentStep(coach);
+  if (moved && settings.paceCues && target?.pace && coach.pace !== null && seconds - coach.from.s >= SETTLE_S) {
+    const off = coach.pace - target.pace;
+    const standing = coach.pace > target.pace * 2;
+    const wrong = off < -settings.tolerance || (off > settings.tolerance && !target.ceiling && !standing);
+    if (!wrong) {
+      coach.offSince = null;
+      if (coach.corrected && !cues.length && !standing) {
+        cues.push('Good pace.');
+        coach.corrected = false;
+      }
+    } else {
+      coach.offSince ??= seconds;
+      const due =
+        seconds - coach.offSince >= OFF_TARGET_FOR_S &&
+        seconds - coach.lastPaceCue >= settings.everySeconds;
+      if (due && !cues.length) {
+        const by = Math.max(5, Math.round(Math.abs(off) / 5) * 5);
+        cues.push(
+          off > 0
+            ? `Speed up. You are ${speakPace(by)} too slow.`
+            : `Ease off. You are ${speakPace(by)} too fast.`,
+        );
+        coach.lastPaceCue = seconds;
+        coach.corrected = true;
+      }
+    }
+  } else if (moved) {
+    coach.offSince = null;
+  }
+
+  return { coach, cues };
+}
+
+function paceOver(samples: Sample[]): number | null {
+  const first = samples[0];
+  const last = samples.at(-1);
+  if (!first || !last) return null;
+  const s = last.s - first.s;
+  const m = last.m - first.m;
+  return s >= MIN_WINDOW_S && m >= MIN_WINDOW_M ? (s / m) * 1000 : null;
+}
+
+function stepIsOver(coach: Coach, step: Step, meters: number, seconds: number): boolean {
+  if (step.meters !== null) return meters - coach.from.m >= step.meters;
+  if (step.seconds !== null) return seconds - coach.from.s >= step.seconds;
+  return false;
+}
+
+function remaining(coach: Coach, meters: number, seconds: number): string {
+  if (coach.steps.length !== 1) return '';
+  const left = stepLeft(coach, meters, seconds);
+  if (left?.meters != null && left.meters >= 50) return `${speakDistance(left.meters)} to go.`;
+  if (left?.seconds != null && left.seconds >= 60) {
+    return `${speakDuration(Math.round(left.seconds / 60) * 60)} to go.`;
+  }
+  return '';
+}

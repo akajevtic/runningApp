@@ -2,7 +2,12 @@
 
 A personal running app for iPhone: set a distance, pace or time, get voice guidance while you run, and follow a plan built from your own runs.
 
-**Status:** Phase 0. A one-screen test app that checks GPS and voice with the screen locked. See the [design](docs/design.md) (in Serbian).
+- Set a distance, pace or time. Any two give the third.
+- The voice tells you to speed up or ease off, reads every kilometer and leads intervals, also with the screen locked.
+- The plan is built from your goal, the days you can run and your past runs. It adapts to missed runs, breaks and how hard runs felt.
+- Import old runs from an Apple Health export or a Strava archive. The same run from both counts once.
+
+Next: racing your own past runs and race predictions. See the [design](docs/design.md) (in Serbian).
 
 Runs stay on the phone. Never commit exported health or Strava files: routes show where you live.
 

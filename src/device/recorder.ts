@@ -5,42 +5,44 @@ import {
   LocationProfile,
   LocationUpdatesHandle,
 } from 'expo-location/next';
-import { openDatabaseSync } from 'expo-sqlite';
 import { AppState } from 'react-native';
 
-import { addFix, emptyTrack, minuteCue, type Fix, type Track } from '../core/track.ts';
+import { forgetPace, startCoach, tick, type Coach } from '../core/coach.ts';
+import { speakDistance, speakDuration } from '../core/format.ts';
+import { describeStep, type Step } from '../core/goal.ts';
+import { addFix, breakTrack, emptyTrack, liveMeters, type Fix, type Track } from '../core/track.ts';
+import { changed, db, getCoachSettings } from './store.ts';
 import { say } from './voice.ts';
+
+type Break = { started: number; ended: number | null };
 
 export type RunState = {
   id: number;
   started: number;
   ended: number | null;
-  track: Track;
-  backgroundFixes: number;
+  title: string;
+  steps: Step[];
+  effort: number | null;
   restarts: number;
-  spokenMinute: number;
+  breaks: Break[];
+  track: Track;
+  coach: Coach;
+  backgroundFixes: number;
   error: string;
 };
 
-type RunRow = { id: number; started: number; ended: number | null; restarts: number };
-
-const db = openDatabaseSync('phase0.db');
-db.execSync(`
-  PRAGMA journal_mode = WAL;
-  CREATE TABLE IF NOT EXISTS run (
-    id INTEGER PRIMARY KEY, started INTEGER NOT NULL, ended INTEGER, restarts INTEGER NOT NULL DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS fix (
-    run INTEGER NOT NULL, t REAL NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
-    accuracy REAL, background INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS fix_run ON fix (run);
-`);
+type RunRow = Pick<RunState, 'id' | 'started' | 'ended' | 'title' | 'effort' | 'restarts'> & { steps: string };
+type FixRow = Fix & { background: number };
 
 const TASK = 'run-location';
+const ABANDONED_MS = 3_600_000;
+const QUIET_MS = 3000;
 const updates = new LocationUpdatesHandle(TASK).withProfile(LocationProfile.FITNESS);
 
-let current = loadLastRun();
+let lastFixAt = 0;
+let timer: ReturnType<typeof setInterval> | undefined;
+let current = loadActiveRun();
+completeOldRuns();
 
 defineLocationTask({
   taskName: TASK,
@@ -60,8 +62,21 @@ export function getRun(): RunState | null {
   return current;
 }
 
-export async function startRun(): Promise<void> {
-  if (current && current.ended === null) return;
+export function isPaused(run: RunState): boolean {
+  return run.breaks.at(-1)?.ended === null;
+}
+
+export function movingSeconds(run: RunState, at = Date.now()): number {
+  const end = Math.min(at, run.ended ?? at);
+  const resting = run.breaks.reduce(
+    (sum, pause) => sum + Math.max(0, Math.min(pause.ended ?? end, end) - pause.started),
+    0,
+  );
+  return Math.max(0, end - run.started - resting) / 1000;
+}
+
+export async function startRun(title = 'Run', steps: Step[] = []): Promise<void> {
+  if (current) return;
 
   const permission = await Location.requestForegroundPermissions();
   if (!permission.granted) throw new Error('Allow location for this app in iPhone Settings.');
@@ -69,75 +84,185 @@ export async function startRun(): Promise<void> {
     throw new Error('Turn on Precise Location for this app in iPhone Settings.');
   }
   await Location.requestBackgroundPermissions();
+  if (current) return;
 
   const started = Date.now();
-  const { lastInsertRowId } = db.runSync('INSERT INTO run (started) VALUES (?)', started);
-  const previous = current;
-  current = newState({ id: lastInsertRowId, started, ended: null, restarts: 0 });
+  const { lastInsertRowId } = db.runSync(
+    'INSERT INTO run (started, title, steps) VALUES (?, ?, ?)',
+    started, title, JSON.stringify(steps),
+  );
+  current = newState({
+    id: lastInsertRowId, started, ended: null, title, steps: JSON.stringify(steps), effort: null, restarts: 0,
+  });
   try {
     await updates.start();
   } catch (error) {
     db.runSync('DELETE FROM run WHERE id = ?', lastInsertRowId);
-    current = previous;
+    current = null;
     throw error;
   }
-  void say('Run started.');
+  startTimer();
+  const planned = steps[0] && (steps[0].meters ?? steps[0].seconds ?? steps[0].pace) !== null;
+  void say(planned ? `Run started. ${describeStep(steps[0])}` : 'Run started.');
+  changed();
 }
 
-export async function stopRun(): Promise<void> {
-  if (!current || current.ended !== null) return;
-  current.ended = Date.now();
-  db.runSync('UPDATE run SET ended = ? WHERE id = ?', current.ended, current.id);
-  void say('Run finished.');
+export function pauseRun(): void {
+  if (!current || isPaused(current)) return;
+  const pause = { started: Date.now(), ended: null };
+  db.runSync('INSERT INTO pause (run, started) VALUES (?, ?)', current.id, pause.started);
+  current.breaks.push(pause);
+  rest(current);
+  void say('Run paused.');
+  changed();
+}
+
+export function continueRun(): void {
+  if (!current || !isPaused(current)) return;
+  const pause = current.breaks.at(-1)!;
+  pause.ended = Date.now();
+  db.runSync('UPDATE pause SET ended = ? WHERE run = ? AND ended IS NULL', pause.ended, current.id);
+  void say('Run resumed.');
+  changed();
+}
+
+export async function stopRun(): Promise<number | null> {
+  if (!current) return null;
+  const run = current;
+  clearInterval(timer);
+  finish(run, Date.now());
+  current = null;
+  changed();
+  void say(
+    `Run finished. ${speakDistance(liveMeters(run.track))} in ${speakDuration(movingSeconds(run))}.`,
+  );
   await updates.stop();
+  return run.id;
 }
 
 export async function resumeIfNeeded(): Promise<void> {
-  const active = current?.ended === null;
   const started = await updates.hasStarted();
-  if (active && !started) await updates.start();
-  if (!active && started) await updates.stop();
+  if (current && !started) await updates.start();
+  if (!current && started) await updates.stop();
+  if (current) startTimer();
+}
+
+export function loadRun(id: number): { run: RunState; fixes: Fix[] } | null {
+  const row = db.getFirstSync<RunRow>('SELECT * FROM run WHERE id = ?', id);
+  return row && replay(row);
+}
+
+export function deleteRun(id: number): void {
+  if (current?.id === id) return;
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM fix WHERE run = ?', id);
+    db.runSync('DELETE FROM pause WHERE run = ?', id);
+    db.runSync('DELETE FROM run WHERE id = ?', id);
+  });
+  changed();
 }
 
 function record(fix: Fix) {
-  if (!current || current.ended !== null || fix.t < current.started) return;
+  if (!current || isPaused(current) || fix.t < current.started) return;
+  const resumed = current.breaks.at(-1)?.ended;
+  if (resumed && fix.t < resumed) return;
   const background = AppState.currentState !== 'active';
   db.runSync(
     'INSERT INTO fix (run, t, lat, lon, accuracy, background) VALUES (?, ?, ?, ?, ?, ?)',
     current.id, fix.t, fix.lat, fix.lon, fix.accuracy, background ? 1 : 0,
   );
-  current.track = addFix(current.track, fix);
   if (background) current.backgroundFixes++;
-
-  const seconds = (fix.t - current.started) / 1000;
-  const minute = Math.floor(seconds / 60);
-  if (minute > current.spokenMinute) {
-    current.spokenMinute = minute;
-    void say(minuteCue(current.track.meters, seconds));
-  }
+  lastFixAt = Date.now();
+  speak(advance(current, fix));
 }
 
-function loadLastRun(): RunState | null {
-  const row = db.getFirstSync<RunRow>('SELECT * FROM run ORDER BY id DESC LIMIT 1');
+function advance(run: RunState, fix: Fix): string[] {
+  const accepted = run.track.accepted;
+  run.track = addFix(run.track, fix);
+  if (run.track.accepted === accepted) return [];
+  const { coach, cues } = tick(
+    run.coach, liveMeters(run.track), movingSeconds(run, fix.t), getCoachSettings(),
+  );
+  run.coach = coach;
+  return cues;
+}
+
+function rest(run: RunState) {
+  run.track = breakTrack({ ...run.track, meters: liveMeters(run.track) });
+  run.coach = forgetPace(run.coach);
+}
+
+function speak(cues: string[]) {
+  if (cues.length) void say(cues.join(' '));
+}
+
+function startTimer() {
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if (!current || isPaused(current) || Date.now() - lastFixAt < QUIET_MS) return;
+    const { coach, cues } = tick(
+      current.coach, liveMeters(current.track), movingSeconds(current), getCoachSettings(), false,
+    );
+    current.coach = coach;
+    speak(cues);
+  }, 1000);
+}
+
+function finish(run: RunState, ended: number) {
+  const pause = run.breaks.at(-1);
+  if (pause?.ended === null) pause.ended = Math.max(ended, pause.started);
+  run.ended = ended;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE pause SET ended = ? WHERE run = ? AND ended IS NULL', ended, run.id);
+    db.runSync(
+      'UPDATE run SET ended = ?, meters = ?, seconds = ? WHERE id = ?',
+      ended, liveMeters(run.track), movingSeconds(run), run.id,
+    );
+  });
+}
+
+function loadActiveRun(): RunState | null {
+  const row = db.getFirstSync<RunRow>('SELECT * FROM run WHERE ended IS NULL ORDER BY id DESC LIMIT 1');
   if (!row) return null;
-  const state = newState(row);
-  const fixes = db.getAllSync<Fix & { background: number }>(
+  const { run, fixes } = replay(row);
+  const lastSign = Math.max(run.started, fixes.at(-1)?.t ?? 0, run.breaks.at(-1)?.started ?? 0);
+  if (Date.now() - lastSign > ABANDONED_MS) {
+    finish(run, lastSign);
+    return null;
+  }
+  db.runSync('UPDATE run SET restarts = restarts + 1 WHERE id = ?', row.id);
+  run.restarts++;
+  return run;
+}
+
+function completeOldRuns() {
+  const rows = db.getAllSync<RunRow>('SELECT * FROM run WHERE ended IS NOT NULL AND meters IS NULL');
+  for (const row of rows) finish(replay(row).run, row.ended!);
+}
+
+function replay(row: RunRow): { run: RunState; fixes: Fix[] } {
+  const run = newState(row);
+  run.breaks = db.getAllSync<Break>('SELECT started, ended FROM pause WHERE run = ? ORDER BY started', row.id);
+  const fixes = db.getAllSync<FixRow>(
     'SELECT t, lat, lon, accuracy, background FROM fix WHERE run = ? ORDER BY rowid',
     row.id,
   );
+  let passed = 0;
+  const passBreaks = (until: number) => {
+    for (; passed < run.breaks.length && run.breaks[passed].started < until; passed++) rest(run);
+  };
   for (const fix of fixes) {
-    state.track = addFix(state.track, fix);
-    state.backgroundFixes += fix.background;
+    passBreaks(fix.t);
+    advance(run, fix);
+    run.backgroundFixes += fix.background;
   }
-  if (row.ended === null) {
-    db.runSync('UPDATE run SET restarts = restarts + 1 WHERE id = ?', row.id);
-    state.restarts++;
-    const lastT = fixes.at(-1)?.t ?? row.started;
-    state.spokenMinute = Math.floor((lastT - row.started) / 60_000);
-  }
-  return state;
+  passBreaks(Infinity);
+  return { run, fixes };
 }
 
 function newState(row: RunRow): RunState {
-  return { ...row, track: emptyTrack, backgroundFixes: 0, spokenMinute: 0, error: '' };
+  const steps = JSON.parse(row.steps) as Step[];
+  return {
+    ...row, steps, breaks: [], track: emptyTrack, coach: startCoach(steps), backgroundFixes: 0, error: '',
+  };
 }

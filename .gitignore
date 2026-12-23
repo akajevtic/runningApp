@@ -47,6 +47,7 @@ yarn-error.*
 *.tcx
 *.zip
 export.xml
+activities.csv
 apple_health_export/
 /personal-data/
 

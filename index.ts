@@ -1,5 +1,2 @@
-import { registerRootComponent } from 'expo';
-
-import App from './App';
-
-registerRootComponent(App);
+import './src/device/recorder.ts';
+import 'expo-router/entry';

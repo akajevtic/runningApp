@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addFix, emptyTrack, formatClock, formatPace, minuteCue, type Fix } from './track.ts';
+import { addFix, breakTrack, emptyTrack, liveMeters, type Fix } from './track.ts';
 
 const METERS_PER_DEGREE = 111_195;
 
@@ -48,15 +48,17 @@ test('a gap while moving is lost GPS, a gap while standing is not', () => {
   assert.equal(standing.lostGaps, 0);
 });
 
-test('formats pace, clock and the minute cue', () => {
-  assert.equal(formatPace(1000, 330), '5:30');
-  assert.equal(formatPace(1000, 359.7), '6:00');
-  assert.equal(formatPace(5, 60), '--:--');
-  assert.equal(formatClock(3725), '1:02:05');
-  assert.equal(formatClock(65), '1:05');
-  assert.equal(
-    minuteCue(1820, 600),
-    '10 minutes. 1.82 kilometers. Average pace 5 minutes 30 seconds per kilometer.',
-  );
-  assert.equal(minuteCue(0, 60), '1 minute. 0.00 kilometers.');
+test('movement during a break is not counted', () => {
+  let track = run([at(0, 0), at(10, 30)]);
+  track = addFix(breakTrack(track), at(600, 900));
+  track = addFix(track, at(610, 930));
+  assert.ok(Math.abs(track.meters - 60) < 0.5, `${track.meters}`);
+  assert.equal(track.lostGaps, 0);
+  assert.equal(track.accepted, 4);
+});
+
+test('live meters include the step not yet counted', () => {
+  const track = run([at(0, 0), at(10, 30), at(11, 33)]);
+  assert.ok(Math.abs(track.meters - 30) < 0.1);
+  assert.ok(Math.abs(liveMeters(track) - 33) < 0.1);
 });

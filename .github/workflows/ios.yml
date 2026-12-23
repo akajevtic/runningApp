@@ -55,8 +55,9 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Running.app Payload/
           find Payload/Running.app/Frameworks -maxdepth 1 -mindepth 1 -print0 2>/dev/null \
             | xargs -0 -n1 codesign --force --sign -
-          codesign --force --sign - --entitlements ios/Running/Running.entitlements Payload/Running.app
-          codesign -d --entitlements - --xml Payload/Running.app | grep -q com.apple.developer.healthkit
+          codesign --force --sign - Payload/Running.app
+          plutil -extract UIBackgroundModes json -o - Payload/Running.app/Info.plist | tee modes.json
+          grep -q location modes.json && grep -q audio modes.json
           test -s Payload/Running.app/main.jsbundle
           zip -qry Running.ipa Payload
       - uses: actions/upload-artifact@v7

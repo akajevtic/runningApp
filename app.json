@@ -2,10 +2,10 @@
   "expo": {
     "name": "Running",
     "slug": "running",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "platforms": [
       "ios"
     ],
@@ -29,16 +29,10 @@
           "enableBackgroundPlayback": true
         }
       ],
-      [
-        "@kingstinct/react-native-healthkit",
-        {
-          "NSHealthShareUsageDescription": "Running reads your past runs to set your training pace.",
-          "NSHealthUpdateUsageDescription": false,
-          "background": false
-        }
-      ],
       "expo-sqlite",
-      "expo-asset"
-    ]
+      "expo-router",
+      "expo-maps"
+    ],
+    "scheme": "running"
   }
 }

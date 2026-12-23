@@ -1,0 +1,83 @@
+import { toDay } from './days.ts';
+
+export type Past = {
+  day: string;
+  meters: number;
+  seconds: number;
+  effort: number | null;
+};
+
+const RECENT_DAYS = 90;
+const MIN_EFFORT_M = 3000;
+const MIN_EFFORT_S = 8 * 60;
+const FASTEST_PACE = 165;
+const SLOWEST_RUN_PACE = 570;
+const HIGHEST_VDOT = 80;
+
+export function isRun(run: { meters: number; seconds: number }): boolean {
+  const pace = run.seconds / (run.meters / 1000);
+  return run.meters >= 1000 && pace >= FASTEST_PACE && pace <= SLOWEST_RUN_PACE;
+}
+
+const oxygenCost = (metersPerMinute: number) =>
+  -4.6 + 0.182258 * metersPerMinute + 0.000104 * metersPerMinute ** 2;
+
+const sustainable = (minutes: number) =>
+  0.8 +
+  0.1894393 * Math.exp(-0.012778 * minutes) +
+  0.2989558 * Math.exp(-0.1932605 * minutes);
+
+export function vdot(meters: number, seconds: number): number {
+  const minutes = seconds / 60;
+  return oxygenCost(meters / minutes) / sustainable(minutes);
+}
+
+export function paceAt(fitness: number, fraction: number): number {
+  const a = 0.000104;
+  const b = 0.182258;
+  const c = -4.6 - fitness * fraction;
+  const metersPerMinute = (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a);
+  return 60_000 / metersPerMinute;
+}
+
+export function raceSeconds(fitness: number, meters: number): number {
+  let fast = meters / 10;
+  let slow = meters;
+  for (let i = 0; i < 50; i++) {
+    const middle = (fast + slow) / 2;
+    if (vdot(meters, middle) > fitness) fast = middle;
+    else slow = middle;
+  }
+  return slow;
+}
+
+export function trainingPaces(fitness: number) {
+  return {
+    easy: paceAt(fitness, 0.7),
+    tempo: paceAt(fitness, 0.88),
+    interval: paceAt(fitness, 0.975),
+  };
+}
+
+export function estimateFitness(
+  past: Past[],
+  today: string,
+  best: { meters: number; seconds: number } | null,
+): number | null {
+  const now = toDay(today);
+  const scores = past
+    .filter((run) => {
+      const age = now - toDay(run.day);
+      return (
+        age >= 0 && age <= RECENT_DAYS && isRun(run) && run.meters >= MIN_EFFORT_M && run.seconds >= MIN_EFFORT_S
+      );
+    })
+    .map((run) => vdot(run.meters, run.seconds))
+    .filter((score) => score <= HIGHEST_VDOT)
+    .sort((a, b) => b - a)
+    .slice(0, 2);
+  const fromRuns = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+  const fromBest = best && isRun(best) ? Math.min(HIGHEST_VDOT, vdot(best.meters, best.seconds)) : null;
+  if (fromRuns === null) return fromBest;
+  return fromBest === null ? fromRuns : Math.max(fromRuns, fromBest);
+}
