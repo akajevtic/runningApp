@@ -47,6 +47,9 @@ Prava aplikacija, bez App Store-a. Web verzija otpada: GPS na njoj nije pouzdan 
 **3. Plan.** Uneseš cilj (npr. 10 km ispod 50 min, do nekog datuma), koje dane možeš i dan za dugo trčanje.
 - Početna forma se računa iz tvojih skorašnjih trčanja.
 - Većina trčanja je lagana, uz jedno brže i jedno duže nedeljno. Svaka četvrta nedelja je lakša.
+- Brži trening se menja iz nedelje u nedelju: kratki intervali, tempo, duži intervali, tempo u blokovima.
+- Neka lagana trčanja imaju kratke sprinteve, a neka duga brži kraj.
+- Bez istorije, početna dužina dolazi iz najdužeg trčanja koje sad možeš.
 - Nijedno trčanje nije više od 10% duže od najdužeg u poslednjih 30 dana. U studiji na 5.205 trkača
   veći skokovi su bili povezani sa više povreda.
 - Ako je cilj nerealan za dati rok, aplikacija to kaže i predloži drugi.

@@ -53,6 +53,7 @@ export function describeStep(step: Step): string {
     case 'recover':
       return `Recover for ${amount}.`;
     default: {
+      if (step.kind === 'work' && step.pace === null) return `Run fast for ${amount}.`;
       const target = pace && (step.ceiling ? `no faster than ${pace}` : `at ${pace}`);
       const text = [amount, target].filter(Boolean).join(' ');
       return text ? `Run ${text}.` : 'Run free.';

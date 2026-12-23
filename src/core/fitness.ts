@@ -13,6 +13,7 @@ const MIN_EFFORT_S = 8 * 60;
 const FASTEST_PACE = 165;
 const SLOWEST_RUN_PACE = 570;
 const HIGHEST_VDOT = 80;
+const FULL_EFFORT = 7;
 
 export function isRun(run: { meters: number; seconds: number }): boolean {
   const pace = run.seconds / (run.meters / 1000);
@@ -54,9 +55,31 @@ export function raceSeconds(fitness: number, meters: number): number {
 export function trainingPaces(fitness: number) {
   return {
     easy: paceAt(fitness, 0.7),
+    steady: paceAt(fitness, 0.8),
     tempo: paceAt(fitness, 0.88),
     interval: paceAt(fitness, 0.975),
+    fast: paceAt(fitness, 1.05),
   };
+}
+
+function recentScores(past: Past[], today: string): { score: number; hard: boolean }[] {
+  const now = toDay(today);
+  return past
+    .filter((run) => {
+      const age = now - toDay(run.day);
+      return (
+        age >= 0 && age <= RECENT_DAYS && isRun(run) && run.meters >= MIN_EFFORT_M && run.seconds >= MIN_EFFORT_S
+      );
+    })
+    .map((run) => ({
+      score: vdot(run.meters, run.seconds),
+      hard: run.effort === null || run.effort >= FULL_EFFORT,
+    }))
+    .filter(({ score }) => score <= HIGHEST_VDOT);
+}
+
+export function provenFitness(past: Past[], today: string): number {
+  return Math.max(0, ...recentScores(past, today).map(({ score }) => score));
 }
 
 export function estimateFitness(
@@ -64,16 +87,10 @@ export function estimateFitness(
   today: string,
   best: { meters: number; seconds: number } | null,
 ): number | null {
-  const now = toDay(today);
-  const scores = past
-    .filter((run) => {
-      const age = now - toDay(run.day);
-      return (
-        age >= 0 && age <= RECENT_DAYS && isRun(run) && run.meters >= MIN_EFFORT_M && run.seconds >= MIN_EFFORT_S
-      );
-    })
-    .map((run) => vdot(run.meters, run.seconds))
-    .filter((score) => score <= HIGHEST_VDOT)
+  const recent = recentScores(past, today);
+  if (!recent.some(({ hard }) => hard) && !best) return null;
+  const scores = recent
+    .map(({ score }) => score)
     .sort((a, b) => b - a)
     .slice(0, 2);
   const fromRuns = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;

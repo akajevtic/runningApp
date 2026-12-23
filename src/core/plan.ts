@@ -1,5 +1,5 @@
 import { addDays, fromDay, mondayOf, toDay } from './days.ts';
-import { estimateFitness, isRun, raceSeconds, trainingPaces, vdot, type Past } from './fitness.ts';
+import { estimateFitness, isRun, provenFitness, raceSeconds, trainingPaces, vdot, type Past } from './fitness.ts';
 import { formatClock } from './format.ts';
 import type { Step } from './goal.ts';
 
@@ -11,13 +11,14 @@ export type PlanGoal = {
   days: number[];
   longDay: number;
   best: { meters: number; seconds: number } | null;
+  longest?: number | null;
 };
 
 export type Pause = { from: string; to: string | null };
 
 export type Workout = {
   date: string;
-  kind: 'easy' | 'long' | 'tempo' | 'intervals' | 'race';
+  kind: 'easy' | 'strides' | 'long' | 'tempo' | 'intervals' | 'race';
   meters: number;
   pace: number;
   why: string;
@@ -33,16 +34,24 @@ export type GoalCheck = {
 };
 
 const DEFAULT_FITNESS = 30;
+const LOWEST_GUESS = 20;
+const HIGHEST_GUESS = 45;
+const TARGET_SHARE = 0.92;
 const STARTING_CAP_M = 3000;
 const SPIKE_LIMIT = 1.1;
 const SPIKE_WINDOW_DAYS = 30;
+const MIN_HARD_M = 4000;
+const MIN_STRIDES_M = 3000;
+const MIN_FAST_FINISH_M = 6000;
+const REST_SPEED = 2.5;
+const MAX_TEMPO_S = 25 * 60;
 const HARD_EFFORT = 7;
 const MAX_WEEKS = 52;
 const WEEKS_PER_FITNESS_POINT = 5;
 const MAX_FITNESS_GAIN = 6;
 
 const profiles = [
-  { upTo: 5000, longPeak: 8000, weekPeak: 30_000, taper: 1, ready: 0.8 },
+  { upTo: 5000, longPeak: 10_000, weekPeak: 35_000, taper: 1, ready: 0.8 },
   { upTo: 10_000, longPeak: 14_000, weekPeak: 45_000, taper: 1, ready: 0.75 },
   { upTo: 21_100, longPeak: 19_000, weekPeak: 55_000, taper: 2, ready: 0.75 },
   { upTo: Infinity, longPeak: 32_000, weekPeak: 70_000, taper: 2, ready: 0.65 },
@@ -66,7 +75,9 @@ export function buildPlan(goal: PlanGoal, past: Past[], today: string, pauses: P
   const profile = profileFor(goal.meters);
   const known = estimateFitness(past, today, goal.best);
   const tired = isTired(past, now);
-  const paces = trainingPaces(known ?? DEFAULT_FITNESS);
+  const fitness = Math.max(known ?? guessFitness(goal), provenFitness(past, today));
+  const paces = trainingPaces(fitness);
+  const declared = startingLongest(goal, past, now);
   const easyPace = paces.easy + (tired ? 10 : 0);
   const load: Load[] = past
     .filter(isRun)
@@ -87,7 +98,7 @@ export function buildPlan(goal: PlanGoal, past: Past[], today: string, pauses: P
     const firstWeek = monday === mondayOf(now);
 
     const recent = Math.max(...[7, 14, 21].map((back) => weekMeters(load, monday - back)));
-    const base = Math.max(recent, days.length * STARTING_CAP_M);
+    const base = Math.max(recent, Math.max(days.length * STARTING_CAP_M, declared * (1 + 0.6 * (days.length - 1))));
     let target = Math.min(base * SPIKE_LIMIT, profile.weekPeak);
     if (taper) target = base * (weeksLeft === 0 ? 0.4 : 0.7);
     else if (lighter) target = base * 0.75;
@@ -95,38 +106,49 @@ export function buildPlan(goal: PlanGoal, past: Past[], today: string, pauses: P
     if (tired && firstWeek) target *= 0.85;
 
     const share = [1, 1, 0.6, 0.45, 0.38][days.length] ?? 0.32;
-    const wantedLong = Math.min(target * share, profile.longPeak);
-    const reachableLong = Math.min(wantedLong, capFor(load, monday + goal.longDay));
-    const quality =
-      days.length >= 3 && known !== null && comeback === 1 && weeksLeft > 0 && race - monday > 10 && !(tired && firstWeek)
-        ? qualityDay(days, goal.longDay)
-        : null;
-    const qualityMeters = clamp(target * 0.25, 5500, 10_000);
-    const easyDays = days.length - 1 - (quality === null ? 0 : 1);
-    const easyMeters = easyDays
-      ? (target - reachableLong - (quality === null ? 0 : qualityMeters)) / easyDays
+    const longCap = capFor(load, monday + goal.longDay, declared);
+    const wantedLong = Math.min(target * share, profile.longPeak, tired && firstWeek ? longCap * 0.85 : Infinity);
+    const reachableLong = Math.min(wantedLong, longCap);
+    const canPush = comeback === 1 && weeksLeft > 0 && race - monday > 10 && !(tired && firstWeek);
+    const hardDay = canPush ? qualityDay(days, goal.longDay) : null;
+    const hardMeters =
+      hardDay === null
+        ? 0
+        : Math.min(clamp(target * 0.25, lighter || taper ? 4500 : 5500, 10_000), capFor(load, monday + hardDay, declared));
+    const quality = hardMeters >= MIN_HARD_M ? hardDay : null;
+    const easyDays = days.filter((day) => day !== goal.longDay && day !== quality);
+    const stridesDay = canPush && !lighter && !taper && (quality === null || week % 2 === 1) ? easyDays.at(-1) : undefined;
+    const fastFinish = canPush && !lighter && !taper && week > 0 && week % 2 === 0 && goal.meters <= 21_100;
+    const easyMeters = easyDays.length
+      ? clamp(
+          (target - reachableLong - (quality === null ? 0 : hardMeters)) / easyDays.length,
+          Math.min(reachableLong * 0.7, 4000),
+          Math.max(STARTING_CAP_M, reachableLong * 0.8),
+        )
       : 0;
 
     for (const day of days) {
       const n = monday + day;
       if (n < now || (n === now && ranToday) || n >= race - 1) continue;
-      const cap = capFor(load, n);
+      const cap = capFor(load, n, declared);
       const date = fromDay(n);
       let workout: Workout;
       if (race - n <= 6) {
         workout = easy(date, Math.min(easyMeters, 5000, cap), easyPace, 'Short and easy, so you reach race day fresh.');
       } else if (day === goal.longDay) {
-        workout = {
-          ...easy(date, Math.min(wantedLong, cap), easyPace, longReason(taper, lighter)),
-          kind: 'long',
-        };
-      } else if (day === quality && cap >= 5500) {
-        const size = Math.min(qualityMeters, cap);
-        workout = week % 2 === 0 ? tempo(date, size, paces.tempo) : intervals(date, size, paces.interval);
+        const meters = Math.min(wantedLong, cap);
+        workout =
+          fastFinish && meters >= MIN_FAST_FINISH_M
+            ? longFastFinish(date, meters, easyPace, paces.steady)
+            : { ...easy(date, meters, easyPace, longReason(taper, lighter)), kind: 'long' };
+      } else if (day === quality && cap >= MIN_HARD_M) {
+        workout = hardRun(date, Math.min(hardMeters, cap), paces, week, goal.meters);
+      } else if (day === stridesDay && Math.min(easyMeters, cap) >= MIN_STRIDES_M) {
+        workout = strides(date, Math.min(easyMeters, cap), easyPace);
       } else {
         workout = easy(
           date,
-          Math.min(easyMeters, Math.max(STARTING_CAP_M, wantedLong * 0.8), cap),
+          Math.min(easyMeters, cap),
           easyPace,
           comeback < 1
             ? 'Coming back after a break, so the load grows slowly.'
@@ -142,7 +164,7 @@ export function buildPlan(goal: PlanGoal, past: Past[], today: string, pauses: P
 
   const racePace = goal.targetSeconds
     ? goal.targetSeconds / (goal.meters / 1000)
-    : raceSeconds(known ?? DEFAULT_FITNESS, goal.meters) / (goal.meters / 1000);
+    : raceSeconds(fitness, goal.meters) / (goal.meters / 1000);
   workouts.push({
     date: goal.raceDate,
     kind: 'race',
@@ -207,7 +229,7 @@ export function checkGoal(goal: PlanGoal, past: Past[], today: string, pauses: P
     ok: true,
     message:
       fitness === null
-        ? 'No recent runs to judge from yet. The plan starts gently and adjusts as you run.'
+        ? 'No hard run to judge from yet. Add your best recent time so the paces fit you.'
         : 'This goal fits your current running.',
   };
 }
@@ -219,8 +241,31 @@ export function longestRecent(load: Load[], n: number): number {
   );
 }
 
-function capFor(load: Load[], n: number): number {
-  return Math.max(STARTING_CAP_M, longestRecent(load, n) * SPIKE_LIMIT);
+export function needsLongest(goal: PlanGoal, past: Past[]): boolean {
+  const start = toDay(goal.startDate);
+  return !past.some((run) => {
+    const age = start - toDay(run.day);
+    return isRun(run) && age >= 0 && age <= SPIKE_WINDOW_DAYS;
+  });
+}
+
+export function guessLongest(goal: PlanGoal): number {
+  if (goal.best) return goal.best.meters;
+  return goal.targetSeconds ? Math.min(goal.meters, 5000) : STARTING_CAP_M;
+}
+
+function startingLongest(goal: PlanGoal, past: Past[], now: number): number {
+  if (now - toDay(goal.startDate) > SPIKE_WINDOW_DAYS || !needsLongest(goal, past)) return 0;
+  return goal.longest ?? guessLongest(goal);
+}
+
+function guessFitness(goal: PlanGoal): number {
+  if (!goal.targetSeconds) return DEFAULT_FITNESS;
+  return clamp(vdot(goal.meters, goal.targetSeconds) * TARGET_SHARE, LOWEST_GUESS, HIGHEST_GUESS);
+}
+
+function capFor(load: Load[], n: number, declared: number): number {
+  return Math.max(STARTING_CAP_M, Math.max(declared, longestRecent(load, n)) * SPIKE_LIMIT);
 }
 
 function weekMeters(load: Load[], monday: number): number {
@@ -289,37 +334,99 @@ const edge = (kind: 'warmup' | 'cooldown', meters: number): Step => ({
   kind, meters, seconds: null, pace: null, ceiling: false,
 });
 
+function hardRun(
+  date: string,
+  size: number,
+  paces: ReturnType<typeof trainingPaces>,
+  week: number,
+  goalMeters: number,
+): Workout {
+  const short = goalMeters <= 10_000;
+  switch (week % 4) {
+    case 0:
+      return short
+        ? repeats(date, size, 400, 75, 10, paces.fast, 'intervals', 'Short fast repeats raise your top speed, so race pace feels easier.')
+        : repeats(date, size, 800, 120, 6, paces.interval, 'intervals', 'Fast repeats raise your top speed, so race pace feels easier.');
+    case 2:
+      return repeats(date, size, short ? 800 : 1000, 120, 5, paces.interval, 'intervals', 'Longer repeats train you to keep going when it gets hard.');
+    case 3:
+      return repeats(date, size, 1000, 60, 5, paces.tempo, 'tempo', 'Tempo in blocks with short rests. A lighter week, so stay in control.');
+    default:
+      return tempo(date, size, paces.tempo);
+  }
+}
+
+const edges = (size: number) => (size >= 5500 ? { before: 1500, after: 1000 } : { before: 1000, after: 1000 });
+
 function tempo(date: string, size: number, pace: number): Workout {
-  const work = tidy(size - 2500);
+  const { before, after } = edges(size);
+  const work = tidy(Math.min(size - before - after, (MAX_TEMPO_S / pace) * 1000));
   return {
     date,
     kind: 'tempo',
-    meters: work + 2500,
+    meters: before + work + after,
     pace,
     why: 'Comfortably hard running teaches you to hold a faster pace for longer.',
     steps: [
-      edge('warmup', 1500),
+      edge('warmup', before),
       { kind: 'work', meters: work, seconds: null, pace, ceiling: false },
-      edge('cooldown', 1000),
+      edge('cooldown', after),
     ],
   };
 }
 
-function intervals(date: string, size: number, pace: number): Workout {
-  const reps = clamp(Math.floor((size - 2500 + 250) / 1050), 3, 8);
-  const steps: Step[] = [edge('warmup', 1500)];
+function repeats(
+  date: string,
+  size: number,
+  meters: number,
+  rest: number,
+  most: number,
+  pace: number,
+  kind: 'intervals' | 'tempo',
+  why: string,
+): Workout {
+  const { before, after } = edges(size);
+  const jog = rest * REST_SPEED;
+  const reps = Math.min(most, Math.floor((size - before - after + jog) / (meters + jog)));
+  if (reps < 2) return tempo(date, size, pace);
+  const steps: Step[] = [edge('warmup', before)];
   for (let i = 0; i < reps; i++) {
-    if (i) steps.push({ kind: 'recover', meters: null, seconds: 90, pace: null, ceiling: false });
-    steps.push({ kind: 'work', meters: 800, seconds: null, pace, ceiling: false });
+    if (i) steps.push({ kind: 'recover', meters: null, seconds: rest, pace: null, ceiling: false });
+    steps.push({ kind: 'work', meters, seconds: null, pace, ceiling: false });
   }
-  steps.push(edge('cooldown', 1000));
+  steps.push(edge('cooldown', after));
+  return { date, kind, meters: before + after + reps * meters + (reps - 1) * jog, pace, why, steps };
+}
+
+function strides(date: string, wanted: number, pace: number): Workout {
+  const meters = tidy(wanted);
+  const steps: Step[] = [{ kind: 'run', meters: meters - 1200, seconds: null, pace, ceiling: true }];
+  for (let i = 0; i < 6; i++) {
+    steps.push({ kind: 'work', meters: null, seconds: 20, pace: null, ceiling: false });
+    steps.push({ kind: 'recover', meters: null, seconds: 60, pace: null, ceiling: false });
+  }
   return {
     date,
-    kind: 'intervals',
-    meters: 2500 + reps * 800 + (reps - 1) * 250,
+    kind: 'strides',
+    meters,
     pace,
-    why: 'Short fast repeats raise your top speed, so race pace feels easier.',
+    why: 'An easy run with six short sprints at the end. They sharpen your stride without tiring you.',
     steps,
   };
 }
 
+function longFastFinish(date: string, wanted: number, pace: number, finish: number): Workout {
+  const meters = tidy(wanted);
+  const fast = Math.min(3000, Math.floor((meters * 0.25) / 500) * 500);
+  return {
+    date,
+    kind: 'long',
+    meters,
+    pace,
+    why: 'Finish faster than you start. It teaches your legs to work when they are tired.',
+    steps: [
+      { kind: 'run', meters: meters - fast, seconds: null, pace, ceiling: true },
+      { kind: 'work', meters: fast, seconds: null, pace: finish, ceiling: false },
+    ],
+  };
+}

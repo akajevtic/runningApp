@@ -9,6 +9,7 @@ import { text } from './theme.tsx';
 
 export const workoutNames: Record<Workout['kind'], string> = {
   easy: 'Easy run',
+  strides: 'Easy run + sprints',
   long: 'Long run',
   tempo: 'Tempo run',
   intervals: 'Intervals',
@@ -18,12 +19,13 @@ export const workoutNames: Record<Workout['kind'], string> = {
 export const stepNames: Record<Step['kind'], string> = {
   run: 'Run',
   warmup: 'Warm up',
-  work: 'Run',
+  work: 'Fast',
   recover: 'Recover',
   cooldown: 'Cool down',
 };
 
 export function amount(step: Pick<Step, 'meters' | 'seconds'>): string {
+  if (step.meters !== null && step.meters < 950) return `${Math.round(step.meters / 10) * 10} m`;
   if (step.meters !== null) return `${shortKm(step.meters)} km`;
   return step.seconds === null ? '' : formatClock(step.seconds);
 }
@@ -31,6 +33,16 @@ export function amount(step: Pick<Step, 'meters' | 'seconds'>): string {
 export function stepText(step: Step): string {
   const pace = step.pace === null ? '' : `${step.ceiling ? 'no faster than ' : ''}${formatPace(step.pace)} /km`;
   return [amount(step), pace].filter(Boolean).join(' · ') || 'No target';
+}
+
+export function workoutSummary({ kind, pace, steps }: Workout): string {
+  const base = `${formatPace(pace)} /km`;
+  const fast = steps.filter((step) => step.kind === 'work');
+  if (!fast.length) return base;
+  const size = `${fast.length > 1 ? `${fast.length} × ` : ''}${amount(fast[0])}`;
+  if (kind === 'strides') return `${base}, then ${fast.length} sprints`;
+  if (kind === 'long') return `${base}, last ${size} at ${formatPace(fast[0].pace)}`;
+  return `${size} at ${base}`;
 }
 
 export function StepList({ steps }: { steps: Step[] }) {

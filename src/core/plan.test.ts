@@ -192,3 +192,47 @@ test('past workouts stay visible while the future is replanned', () => {
   const ran = [...past, { day: later, meters: 5000, seconds: 1800, effort: null }];
   assert.deepEqual(keepPast(first, buildPlan(goal(), ran, later), ran, later)[3], first[3]);
 });
+
+test('a runner with a best 5 km time gets real distances and varied runs', () => {
+  const faster = goal({ meters: 5000, targetSeconds: 26 * 60 + 30, best: { meters: 5000, seconds: 28 * 60 } });
+  const plan = training(buildPlan(faster, [], today));
+  const weeks = [...Map.groupBy(plan, (w) => mondayOf(toDay(w.date))).values()];
+  const full = weeks.slice(1, -1);
+  assert.ok(plan.filter((w) => w.kind === 'long')[0].meters >= 5000);
+  for (const week of full) {
+    assert.ok(week.every((w) => w.meters >= 3000), JSON.stringify(week.map((w) => w.meters)));
+    assert.equal(week.filter((w) => w.kind === 'tempo' || w.kind === 'intervals').length, 1);
+  }
+  assert.ok(new Set(plan.map((w) => w.kind)).size >= 5);
+  const shapes = full.map((week) => week.map((w) => `${w.kind}${w.steps.length}`).join());
+  assert.ok(shapes.every((shape, i) => i === 0 || shape !== shapes[i - 1]));
+  const longs = full.map((week) => week.find((w) => w.kind === 'long')!.meters);
+  assert.ok(longs.at(-1)! > longs[0] * 1.4);
+});
+
+test('the longest run you name sets the start, growing at most 10% at a time', () => {
+  for (const longest of [3000, 5000, 8000, 15_000]) {
+    for (const days of [[2, 6], [1, 3, 6], [0, 2, 4, 6]]) {
+      const plan = training(buildPlan(goal({ meters: 5000, targetSeconds: 1500, longest, days }), [], today));
+      const load = [{ n: toDay(today) - 1, meters: longest }];
+      for (const w of plan) {
+        const cap = Math.max(longest, longestRecent(load, toDay(w.date))) * 1.1;
+        assert.ok(w.meters <= cap + 0.01, `${w.date} ${w.meters} > ${cap}`);
+        const fast = w.steps.filter((step) => step.kind === 'work').reduce((sum, step) => sum + (step.meters ?? 0), 0);
+        assert.ok(fast <= 5000, `${w.kind} ${fast}`);
+        load.push({ n: toDay(w.date), meters: w.meters });
+      }
+    }
+  }
+});
+
+test('the plan does not shrink or slow down after the first easy run', () => {
+  const mine = goal({ meters: 5000, targetSeconds: 1500, startDate: today });
+  const later = addDays(today, 5);
+  const before = training(buildPlan(mine, [], today)).filter((w) => w.date > later);
+  const past = [{ day: addDays(today, 1), meters: 4000, seconds: 4 * 420, effort: 3 }];
+  const after = training(buildPlan(mine, past, later)).filter((w) => w.date > later);
+  assert.equal(after.find((w) => w.kind !== 'easy')!.pace, before.find((w) => w.kind !== 'easy')!.pace);
+  assert.ok(weekTotals(after)[0] >= weekTotals(before)[0] * 0.9);
+  assert.equal(estimateFitness(past, later, null), null);
+});

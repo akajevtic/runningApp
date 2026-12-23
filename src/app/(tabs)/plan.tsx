@@ -2,13 +2,13 @@ import { router } from 'expo-router';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { formatDay, fromDay, localDay, mondayOf, toDay } from '../../core/days.ts';
-import { formatClock, formatPace, shortKm } from '../../core/format.ts';
+import { formatClock, shortKm } from '../../core/format.ts';
 import { checkGoal, type Workout } from '../../core/plan.ts';
 import { getHistory } from '../../device/store.ts';
 import { deleteGoal, getPast, getTraining, pausePlan, resumePlan, today } from '../../device/training.ts';
 import { Button, Section, colors, page, text } from '../../ui/theme.tsx';
 import { useStore } from '../../ui/useStore.ts';
-import { workoutNames } from '../../ui/workout.tsx';
+import { workoutNames, workoutSummary } from '../../ui/workout.tsx';
 
 export default function Plan() {
   useStore();
@@ -118,7 +118,7 @@ export default function Plan() {
 }
 
 function Row({ workout, done, missed }: { workout: Workout; done: boolean; missed: boolean }) {
-  const status = done ? 'Done' : missed ? 'Missed' : `${formatPace(workout.pace)} /km`;
+  const status = done ? 'Done' : missed ? 'Missed' : workoutSummary(workout);
   return (
     <View style={styles.row}>
       <Text style={[text.muted, { width: 84 }]}>{formatDay(workout.date)}</Text>

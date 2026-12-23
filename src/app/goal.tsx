@@ -5,7 +5,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { addDays, formatDay, toDay, WEEKDAYS } from '../core/days.ts';
 import { estimateFitness } from '../core/fitness.ts';
 import { formatClock } from '../core/format.ts';
-import { checkGoal, type PlanGoal } from '../core/plan.ts';
+import { checkGoal, guessLongest, needsLongest, type PlanGoal } from '../core/plan.ts';
 import { defaultGoal, getPast, getTraining, saveGoal, today } from '../device/training.ts';
 import { Button, Section, Choice, colors, page, text } from '../ui/theme.tsx';
 import {
@@ -25,6 +25,7 @@ const distances = [
   { value: 42_195, label: 'Marathon' },
 ];
 const dayOptions = WEEKDAYS.map((label, value) => ({ value, label }));
+const longestOptions = [3000, 5000, 8000, 10_000, 15_000].map((value) => ({ value, label: `${value / 1000} km` }));
 const LONGEST_PLAN_DAYS = 364;
 
 export default function GoalScreen() {
@@ -59,6 +60,10 @@ export default function GoalScreen() {
     const seconds = readSeconds(nextTime);
     update({ best: meters && seconds ? { meters, seconds } : null });
   };
+
+  const asksLongest = needsLongest(goal, past);
+  const level = goal.longest ?? guessLongest(goal);
+  const longest = longestOptions.findLast(({ value }) => value <= level)?.value ?? longestOptions[0].value;
 
   const validDistance = goal.meters >= 1000 && goal.meters <= 100_000;
   const checked = useDeferredValue(goal);
@@ -134,10 +139,21 @@ export default function GoalScreen() {
         />
       </View>
 
+      {asksLongest && (
+        <View style={{ gap: 8 }}>
+          <Text style={text.muted}>The longest run you can do now</Text>
+          <Choice
+            options={longestOptions}
+            selected={(value) => value === longest}
+            onSelect={(value) => update({ longest: value })}
+          />
+        </View>
+      )}
+
       {needsBest && (
         <Section>
           <Text style={text.heading}>A recent run at full effort</Text>
-          <Text style={text.muted}>Optional. It sets your training paces until the app knows your runs.</Text>
+          <Text style={text.muted}>Optional, but it makes the paces fit you.</Text>
           <PartsInput
             label="Distance"
             parts={kmParts}
