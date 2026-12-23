@@ -50,6 +50,7 @@ jobs:
             -workspace ios/Running.xcworkspace -scheme Running \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
             > build.log 2>&1
           result=$?
           grep -E '\*\* BUILD' build.log
