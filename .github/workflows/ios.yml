@@ -45,18 +45,24 @@ jobs:
         run: pod install --project-directory=ios
       - name: Build without a developer account
         run: |
-          set -o pipefail
+          set +e
           xcodebuild build \
             -workspace ios/Running.xcworkspace -scheme Running \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
-            | tee build.log | grep -E '(error|warning: unre|BUILD)' || {
-              tail -n 80 build.log
-              { grep -E 'error:|Undefined symbol|ld: ' build.log | sort -u | head -n 25; grep -A 8 'build commands failed' build.log; } \
-                | cut -c1-400 > errors.txt
-              echo "::error::$(awk '{gsub(/%/,"%25"); printf "%s%%0A", $0}' errors.txt)"
-              exit 1
-            }
+            > build.log 2>&1
+          result=$?
+          grep -E '\*\* BUILD' build.log
+          if [ $result -ne 0 ]; then
+            tail -n 80 build.log
+            {
+              grep -iE '(^|[^a-z])error:|undefined symbol|^ld: |fatal|killed' build.log | grep -v 'Werror' | awk '!seen[$0]++' | head -n 20
+              grep -A 8 'build commands failed' build.log
+              tail -n 6 build.log
+            } | cut -c1-350 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' > errors.txt
+            echo "::error title=iPhone build::$(cat errors.txt)"
+            exit 1
+          fi
       - name: Package
         run: |
           mkdir Payload
