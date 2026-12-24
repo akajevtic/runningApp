@@ -3,6 +3,7 @@ export type Fix = {
   lat: number;
   lon: number;
   accuracy: number | null;
+  speed: number | null;
 };
 
 export type Track = {
@@ -26,8 +27,16 @@ export const emptyTrack: Track = {
 const MAX_ACCURACY_M = 30;
 const MAX_SPEED_MPS = 12;
 const MIN_STEP_M = 5;
+const STANDING_MPS = 0.5;
 const GAP_S = 10;
 const GAP_MOVED_M = 30;
+
+export function usableSpeed(speed: number | null, error: number | null): number | null {
+  if (speed === null || error === null) return null;
+  return Math.abs(speed - STANDING_MPS) > error ? speed : null;
+}
+
+const isMoving = (fix: Fix) => fix.speed !== null && fix.speed >= STANDING_MPS;
 
 export function addFix(track: Track, fix: Fix): Track {
   if (fix.accuracy === null || fix.accuracy < 0 || fix.accuracy > MAX_ACCURACY_M) return track;
@@ -42,14 +51,17 @@ export function addFix(track: Track, fix: Fix): Track {
 
   const lost = seconds > GAP_S && moved > GAP_MOVED_M;
   const step = distance(track.anchor, fix);
-  const counts = step >= MIN_STEP_M;
+  const moving = isMoving(fix);
+  const standing = fix.speed !== null && !moving && !isMoving(track.last);
+  const needed = moving ? MIN_STEP_M : Math.max(MIN_STEP_M, track.anchor.accuracy! + fix.accuracy);
+  const counts = step >= needed && (!standing || lost);
   return {
-    meters: track.meters + (counts ? step : 0),
+    meters: counts ? track.meters + step : standing ? liveMeters(track) : track.meters,
     accepted: track.accepted + 1,
     lostGaps: track.lostGaps + (lost ? 1 : 0),
     longestLostS: lost ? Math.max(track.longestLostS, seconds) : track.longestLostS,
     last: fix,
-    anchor: counts ? fix : track.anchor,
+    anchor: counts || standing ? fix : track.anchor,
   };
 }
 
@@ -58,7 +70,8 @@ export function breakTrack(track: Track): Track {
 }
 
 export function liveMeters(track: Track): number {
-  return track.last && track.anchor ? track.meters + distance(track.anchor, track.last) : track.meters;
+  if (!track.last || !track.anchor || track.last.speed === null) return track.meters;
+  return track.meters + distance(track.anchor, track.last);
 }
 
 function distance(a: Fix, b: Fix): number {

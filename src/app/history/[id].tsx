@@ -4,7 +4,9 @@ import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { formatDay, localDay } from '../../core/days.ts';
 import { averagePace, formatClock, formatKm, formatPace } from '../../core/format.ts';
 import { stepLabel } from '../../core/goal.ts';
+import { toGpx } from '../../core/gpx.ts';
 import { liveMeters } from '../../core/track.ts';
+import { shareGpx } from '../../device/files.ts';
 import { deleteRun, loadRun, movingSeconds, type RunState } from '../../device/recorder.ts';
 import { setEffort } from '../../device/store.ts';
 import { voiceStats } from '../../device/voice.ts';
@@ -91,6 +93,20 @@ export default function RunDetail() {
               <Text style={text.number}>{formatClock(Math.round(lap))}</Text>
             </View>
           ))}
+        </Section>
+      )}
+
+      {run.track.accepted > 0 && (
+        <Section>
+          <Text style={text.heading}>Strava</Text>
+          <Text style={text.muted}>Choose Save to Files, then upload the file at strava.com/upload/select.</Text>
+          <Button
+            label="Save file for Strava"
+            quiet
+            onPress={() => {
+              shareGpx(localDay(run.started), toGpx(run.title, fixes, run.breaks)).catch(showError);
+            }}
+          />
         </Section>
       )}
 

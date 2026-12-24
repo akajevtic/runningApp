@@ -5,7 +5,7 @@ import type { Lap } from '../core/coach.ts';
 import { averagePace, formatClock, formatPace } from '../core/format.ts';
 import { amount, stepNames, type Step } from '../core/goal.ts';
 import type { Workout } from '../core/plan.ts';
-import { startRun } from '../device/recorder.ts';
+import { prepareRun } from '../device/recorder.ts';
 import { text } from './theme.tsx';
 
 const workoutNames: Record<Workout['kind'], string> = {
@@ -81,7 +81,7 @@ export function StepList({ steps }: { steps: Step[] }) {
 
 export async function begin(title: string, steps: Step[]): Promise<void> {
   try {
-    await startRun(title, steps);
+    await prepareRun(title, steps);
     if (router.canDismiss()) router.dismissAll();
     router.push('/run');
   } catch (error) {

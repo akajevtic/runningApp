@@ -8,18 +8,24 @@ import { averagePace, formatClock, formatKm, formatPace } from '../core/format.t
 import { amount, stepLabel, type Step } from '../core/goal.ts';
 import { liveMeters } from '../core/track.ts';
 import {
+  cancelStart,
   continueRun,
+  countDown,
   getRun,
+  getStart,
   isPaused,
   movingSeconds,
   pauseRun,
   stopRun,
   type RunState,
+  type Start,
 } from '../device/recorder.ts';
 import { getCoachSettings } from '../device/store.ts';
 import { Button, colors, Stat, text } from '../ui/theme.tsx';
 import { useStore } from '../ui/useStore.ts';
 import { lapText, showError, stepText } from '../ui/workout.tsx';
+
+const NO_SIGNAL_MS = 20_000;
 
 export default function Run() {
   useStore();
@@ -30,6 +36,8 @@ export default function Run() {
     return () => clearInterval(timer);
   }, []);
 
+  const start = getStart();
+  if (start) return <Starting start={start} />;
   const run = getRun();
   if (!run) return <View style={styles.screen} />;
 
@@ -104,6 +112,38 @@ export default function Run() {
       <View style={{ gap: 12 }}>
         <Button label={paused ? 'Resume' : 'Pause'} onPress={paused ? continueRun : pauseRun} />
         <Button label="Finish" quiet onPress={confirmFinish} />
+      </View>
+    </View>
+  );
+}
+
+function Starting({ start }: { start: Start }) {
+  const insets = useSafeAreaInsets();
+  const late = Date.now() - start.since >= NO_SIGNAL_MS;
+
+  function cancel() {
+    router.back();
+    cancelStart().catch(showError);
+  }
+
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }]}>
+      <View style={{ gap: 4 }}>
+        <Text style={text.muted}>{start.title}</Text>
+        <Text style={text.title}>{start.count === null ? 'Finding GPS' : 'Get ready'}</Text>
+      </View>
+      {start.count === null ? (
+        <Text style={text.body}>
+          {late
+            ? 'No GPS signal yet. Move away from buildings, or start anyway. Distance counts once the signal arrives.'
+            : 'The run starts after a countdown as soon as the signal is good.'}
+        </Text>
+      ) : (
+        <Text style={styles.distance}>{start.count}</Text>
+      )}
+      <View style={{ gap: 12 }}>
+        {late && start.count === null && <Button label="Start anyway" onPress={countDown} />}
+        <Button label="Cancel" quiet onPress={cancel} />
       </View>
     </View>
   );

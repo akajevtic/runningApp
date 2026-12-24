@@ -11,6 +11,12 @@ export function formatPace(secondsPerKm: number | null): string {
   return secondsPerKm === null ? '--:--' : formatClock(Math.round(secondsPerKm));
 }
 
+export function formatRange([from, to]: [number, number]): string {
+  const step = to < 3600 ? 10 : 60;
+  const show = (seconds: number) => formatClock(Math.round(seconds / step) * step);
+  return `${show(from)} to ${show(to)}`;
+}
+
 export function averagePace(meters: number, seconds: number): number | null {
   return meters < 50 ? null : (seconds / meters) * 1000;
 }

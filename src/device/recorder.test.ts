@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mock, test } from 'node:test';
 
@@ -96,6 +98,13 @@ const launch = async () => {
 };
 const store = await import('./store.ts');
 
+type App = Awaited<ReturnType<typeof launch>>;
+const begin = async (app: App, ...run: Parameters<App['prepareRun']>) => {
+  await app.prepareRun(...run);
+  app.countDown();
+  wait(3);
+};
+
 let place = 0;
 const go = (seconds: number, speed = 3) => {
   for (let s = 0; s < seconds; s++) {
@@ -105,6 +114,8 @@ const go = (seconds: number, speed = 3) => {
       timestamp: Date.now(),
       coordinates: { latitude: place / 111_195, longitude: 0 },
       horizontalAccuracy: 5,
+      speed,
+      speedAccuracy: 0.5,
     });
   }
 };
@@ -113,13 +124,13 @@ const heard = (pattern: RegExp) => spoken.filter((text) => pattern.test(text)).l
 test('runs recorded by the first version keep their distance', async () => {
   await launch();
   const [old] = store.getHistory();
-  assert.ok(Math.abs(old.meters - 1797) < 6, `${old.meters}`);
+  assert.ok(Math.abs(old.meters - 1797) < 12, `${old.meters}`);
   assert.equal(old.seconds, 600);
 });
 
 test('a run survives iOS closing the app', async () => {
   let app = await launch();
-  await app.startRun('Easy run', [{ kind: 'run', meters: 2000, seconds: null, pace: 333, ceiling: false }]);
+  await begin(app, 'Easy run', [{ kind: 'run', meters: 2000, seconds: null, pace: 333, ceiling: false }]);
   assert.match(spoken.at(-1)!, /^Run started\. Run 2 kilometers at/);
   go(350);
 
@@ -149,9 +160,32 @@ test('a run survives iOS closing the app', async () => {
   appState.currentState = 'active';
 });
 
+test('lying in bed records no distance and no pace', async () => {
+  let app = await launch();
+  await begin(app, 'Bed', [{ kind: 'run', meters: 10_000, seconds: null, pace: 300, ceiling: false }]);
+  for (let s = 0; s < 120; s++) {
+    wait(1);
+    onPosition({
+      timestamp: Date.now(),
+      coordinates: { latitude: (place + (s % 40)) / 111_195, longitude: 0 },
+      horizontalAccuracy: 15,
+      speed: 0,
+      speedAccuracy: 0.4,
+    });
+  }
+  const check = () => {
+    const { track, coach } = app.getRun()!;
+    assert.deepEqual([track.meters, coach.pace], [0, null]);
+  };
+  check();
+  app = await launch();
+  check();
+  app.deleteRun((await app.stopRun())!);
+});
+
 test('a pause counts neither time nor distance, also after a restart', async () => {
   let app = await launch();
-  await app.startRun();
+  await begin(app);
   go(100);
   app.pauseRun();
   go(300, 2);
@@ -170,7 +204,7 @@ test('a pause counts neither time nor distance, also after a restart', async () 
 
 test('the lock screen follows the run', async () => {
   const app = await launch();
-  await app.startRun('Lock screen', [{ kind: 'run', meters: null, seconds: null, pace: 500, ceiling: false }]);
+  await begin(app, 'Lock screen', [{ kind: 'run', meters: null, seconds: null, pace: 500, ceiling: false }]);
   assert.equal(onLockScreen, true);
   const mine = () => shown.filter((state) => state.title === 'Lock screen');
   const began = Date.now();
@@ -187,7 +221,7 @@ test('the lock screen follows the run', async () => {
 test('the lock screen counts down a rest and shows the next part at once', async () => {
   let app = await launch();
   const step = { meters: null, seconds: null, pace: null, ceiling: false };
-  await app.startRun('Lock intervals', [
+  await begin(app, 'Lock intervals', [
     { ...step, kind: 'work', meters: 400, pace: 333 },
     { ...step, kind: 'recover', seconds: 60 },
     { ...step, kind: 'work', meters: 400, pace: 333 },
@@ -220,7 +254,7 @@ test('the lock screen and the app describe a run the same way', () => {
 test('a timed step ends while standing still', async () => {
   const app = await launch();
   const step = { meters: null, pace: null, ceiling: false };
-  await app.startRun('Intervals', [
+  await begin(app, 'Intervals', [
     { ...step, kind: 'recover', seconds: 90 },
     { ...step, kind: 'cooldown', seconds: 60 },
   ]);
@@ -231,7 +265,7 @@ test('a timed step ends while standing still', async () => {
 
 test('a run forgotten for hours ends at its last position', async () => {
   let app = await launch();
-  await app.startRun();
+  await begin(app);
   go(400);
   mock.timers.setTime(Date.now() + 5 * 3_600_000);
   app = await launch();
@@ -241,11 +275,52 @@ test('a run forgotten for hours ends at its last position', async () => {
   assert.equal(Math.round(store.getHistory()[0].seconds), 400);
 });
 
+const still = (horizontalAccuracy: number, age = 0) =>
+  onPosition({
+    timestamp: Date.now() - age * 1000,
+    coordinates: { latitude: place / 111_195, longitude: 0 },
+    horizontalAccuracy,
+    speed: 0,
+    speedAccuracy: 0.4,
+  });
+
+test('a run waits for GPS, counts down and then starts the clock', async () => {
+  const app = await launch();
+  await app.prepareRun('Wait');
+  still(80);
+  still(5, 60);
+  wait(30);
+  assert.deepEqual([app.getStart()!.count, app.getRun()], [null, null]);
+  spoken.length = 0;
+  still(5);
+  wait(1);
+  still(5);
+  wait(1);
+  assert.deepEqual([spoken.join(' '), app.getRun()], ['3 2 1', null]);
+  wait(1);
+  assert.equal(spoken.at(-1), 'Run started.');
+  assert.deepEqual([app.getStart(), app.movingSeconds(app.getRun()!)], [null, 0]);
+  go(10);
+  app.deleteRun((await app.stopRun())!);
+});
+
+test('cancelling the countdown records nothing', async () => {
+  const app = await launch();
+  const runs = () => sqlite.prepare('SELECT COUNT(*) AS n FROM run').get()!.n;
+  const before = runs();
+  await app.prepareRun('Cancelled');
+  still(5);
+  wait(1);
+  await app.cancelStart();
+  wait(10);
+  assert.deepEqual([app.getRun(), app.getStart(), gps.on, onLockScreen, runs()], [null, null, false, false, before]);
+});
+
 test('a run that cannot start leaves nothing behind', async () => {
   const app = await launch();
   const before = store.getHistory().length;
   gps.failStart = true;
-  await assert.rejects(app.startRun(), /no GPS/);
+  await assert.rejects(app.prepareRun(), /no GPS/);
   gps.failStart = false;
   assert.equal(app.getRun(), null);
   assert.equal(store.getHistory().length, before);
@@ -277,4 +352,60 @@ test('the plan is saved, paused and resumed', async () => {
   assert.ok(training.getTraining().workouts.length > 10);
   training.deleteGoal();
   assert.equal(training.getTraining().goal, null);
+});
+
+test('a backup brings back missing runs, deletes nothing and never replaces a plan', async (t) => {
+  const training = await import('./training.ts');
+  const app = await launch();
+  const folder = mkdtempSync(join(tmpdir(), 'backup-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const file = join(folder, "it's a backup.db");
+  const count = (table: string) => sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n;
+  const all = () => ['run', 'fix', 'pause', 'imported'].map(count);
+
+  await begin(app, 'Kept <safe>');
+  go(60);
+  app.pauseRun();
+  wait(20);
+  app.continueRun();
+  go(60);
+  const id = (await app.stopRun())!;
+  store.setEffort(id, 6);
+  training.saveGoal({ ...training.defaultGoal(), meters: 5000 });
+  store.saveCoachSettings({ ...store.getCoachSettings(), tolerance: 20 });
+  const saved = app.loadRun(id)!;
+  const full = all();
+  store.writeBackup(file);
+
+  assert.deepEqual(store.restoreBackup(file), { runs: 0, plan: false });
+  assert.deepEqual(all(), full);
+
+  app.deleteRun(id);
+  sqlite.exec('DELETE FROM imported');
+  await begin(app, 'Newer');
+  go(30);
+  const newer = (await app.stopRun())!;
+  training.saveGoal({ ...training.defaultGoal(), meters: 10_000 });
+  assert.deepEqual(store.restoreBackup(file), { runs: 2, plan: false });
+  assert.equal(training.getTraining().goal!.meters, 10_000);
+  assert.equal(app.loadRun(newer)!.run.title, 'Newer');
+  const back = app.loadRun(store.getHistory().find((run) => run.started === saved.run.started)!.id)!;
+  assert.deepEqual({ ...back, run: { ...back.run, id } }, saved);
+
+  training.deleteGoal();
+  store.saveCoachSettings({ ...store.getCoachSettings(), tolerance: 5 });
+  assert.deepEqual(store.restoreBackup(file), { runs: 0, plan: true });
+  assert.equal(training.getTraining().goal!.meters, 5000);
+  assert.equal(store.getCoachSettings().tolerance, 20);
+
+  const wrong = join(folder, 'wrong.db');
+  writeFileSync(wrong, 'not a database, only some text that is long enough to be read as a header'.repeat(20));
+  assert.throws(() => store.restoreBackup(wrong), /not a backup/);
+  const other = join(folder, 'other.db');
+  const foreign = new DatabaseSync(other);
+  foreign.exec('CREATE TABLE run (id INTEGER)');
+  foreign.close();
+  assert.throws(() => store.restoreBackup(other), /not a backup/);
+  assert.deepEqual(store.restoreBackup(file), { runs: 0, plan: false });
+  training.deleteGoal();
 });

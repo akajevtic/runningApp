@@ -10,7 +10,7 @@ import { AppState } from 'react-native';
 import { currentStep, forgetPace, paceLabels, paceStatus, startCoach, stepLeft, tick, type Coach } from '../core/coach.ts';
 import { formatClock, formatKm, formatPace, speakSummary } from '../core/format.ts';
 import { amount, announceStep, stepLabel, type Step } from '../core/goal.ts';
-import { addFix, breakTrack, emptyTrack, liveMeters, type Fix, type Track } from '../core/track.ts';
+import { addFix, breakTrack, emptyTrack, liveMeters, usableSpeed, type Fix, type Track } from '../core/track.ts';
 import { endActivity, startActivity, updateActivity, type ActivityState } from './activity.ts';
 import { changed, db, getCoachSettings } from './store.ts';
 import { say } from './voice.ts';
@@ -32,6 +32,8 @@ export type RunState = {
   error: string;
 };
 
+export type Start = { title: string; steps: Step[]; since: number; count: number | null };
+
 type RunRow = Pick<RunState, 'id' | 'started' | 'ended' | 'title' | 'effort' | 'restarts'> & { steps: string };
 type FixRow = Fix & { background: number };
 
@@ -39,12 +41,14 @@ const TASK = 'run-location';
 const ABANDONED_MS = 3_600_000;
 const QUIET_MS = 3000;
 const ACTIVITY_MS = 5000;
+const COUNT_FROM = 3;
 const updates = new LocationUpdatesHandle(TASK).withProfile(LocationProfile.FITNESS);
 
 let lastFixAt = 0;
 let activityAt = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let current = loadActiveRun();
+let starting: Start | null = null;
 completeOldRuns();
 
 defineLocationTask({
@@ -55,6 +59,7 @@ defineLocationTask({
       lat: position.coordinates.latitude,
       lon: position.coordinates.longitude,
       accuracy: position.horizontalAccuracy,
+      speed: usableSpeed(position.speed, position.speedAccuracy),
     }),
   onError: (error) => {
     if (current) current.error = error.message;
@@ -63,6 +68,10 @@ defineLocationTask({
 
 export function getRun(): RunState | null {
   return current;
+}
+
+export function getStart(): Start | null {
+  return starting;
 }
 
 export function isPaused(run: RunState): boolean {
@@ -78,8 +87,8 @@ export function movingSeconds(run: RunState, at = Date.now()): number {
   return Math.max(0, end - run.started - resting) / 1000;
 }
 
-export async function startRun(title = 'Run', steps: Step[] = []): Promise<void> {
-  if (current) return;
+export async function prepareRun(title = 'Run', steps: Step[] = []): Promise<void> {
+  if (current || starting) return;
 
   const permission = await Location.requestForegroundPermissions();
   if (!permission.granted) throw new Error('Allow location for this app in iPhone Settings.');
@@ -87,25 +96,58 @@ export async function startRun(title = 'Run', steps: Step[] = []): Promise<void>
     throw new Error('Turn on Precise Location for this app in iPhone Settings.');
   }
   await Location.requestBackgroundPermissions();
-  if (current) return;
+  if (current || starting) return;
 
-  const started = Date.now();
-  const { lastInsertRowId } = db.runSync(
-    'INSERT INTO run (started, title, steps) VALUES (?, ?, ?)',
-    started, title, JSON.stringify(steps),
-  );
-  current = newState({
-    id: lastInsertRowId, started, ended: null, title, steps: JSON.stringify(steps), effort: null, restarts: 0,
-  });
+  starting = { title, steps, since: Date.now(), count: null };
+  startActivity({ ...activityState(newState(blankRow(title, steps))), status: 'Finding GPS', runningSince: null });
   try {
     await updates.start();
   } catch (error) {
-    db.runSync('DELETE FROM run WHERE id = ?', lastInsertRowId);
-    current = null;
+    starting = null;
+    endActivity();
     throw error;
   }
+  changed();
+}
+
+export function countDown(): void {
+  if (!starting || starting.count !== null) return;
+  clearInterval(timer);
+  timer = setInterval(() => count(starting!.count! - 1), 1000);
+  count(COUNT_FROM);
+}
+
+function count(left: number) {
+  if (left === 0) return startRun();
+  starting!.count = left;
+  void say(String(left));
+  changed();
+}
+
+export async function cancelStart(): Promise<void> {
+  if (!starting) return;
+  clearInterval(timer);
+  starting = null;
+  endActivity();
+  changed();
+  await updates.stop();
+}
+
+function blankRow(title: string, steps: Step[]): RunRow {
+  return { id: 0, started: Date.now(), ended: null, title, steps: JSON.stringify(steps), effort: null, restarts: 0 };
+}
+
+function startRun() {
+  const { title, steps } = starting!;
+  starting = null;
+  const row = blankRow(title, steps);
+  const { lastInsertRowId } = db.runSync(
+    'INSERT INTO run (started, title, steps) VALUES (?, ?, ?)',
+    row.started, title, row.steps,
+  );
+  current = newState({ ...row, id: lastInsertRowId });
   startTimer();
-  startActivity(activityState(current));
+  updateActivity(activityState(current));
   const planned = steps[0] && (steps[0].meters ?? steps[0].seconds ?? steps[0].pace) !== null;
   void say(planned ? `Run started. ${announceStep(steps, 0)}` : 'Run started.');
   changed();
@@ -148,9 +190,9 @@ export async function stopRun(): Promise<number | null> {
 export async function resumeIfNeeded(): Promise<void> {
   const started = await updates.hasStarted();
   if (current && !started) await updates.start();
-  if (!current && started) await updates.stop();
+  if (!current && !starting && started) await updates.stop();
   if (current) startTimer();
-  else endActivity();
+  else if (!starting) endActivity();
 }
 
 export function loadRun(id: number): { run: RunState; fixes: Fix[] } | null {
@@ -169,13 +211,14 @@ export function deleteRun(id: number): void {
 }
 
 function record(fix: Fix) {
+  if (starting && fix.t >= starting.since && addFix(emptyTrack, fix).accepted) countDown();
   if (!current || isPaused(current) || fix.t < current.started) return;
   const resumed = current.breaks.at(-1)?.ended;
   if (resumed && fix.t < resumed) return;
   const background = AppState.currentState !== 'active';
   db.runSync(
-    'INSERT INTO fix (run, t, lat, lon, accuracy, background) VALUES (?, ?, ?, ?, ?, ?)',
-    current.id, fix.t, fix.lat, fix.lon, fix.accuracy, background ? 1 : 0,
+    'INSERT INTO fix (run, t, lat, lon, accuracy, speed, background) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    current.id, fix.t, fix.lat, fix.lon, fix.accuracy, fix.speed, background ? 1 : 0,
   );
   if (background) current.backgroundFixes++;
   lastFixAt = Date.now();
@@ -280,7 +323,7 @@ function replay(row: RunRow): { run: RunState; fixes: Fix[] } {
   const run = newState(row);
   run.breaks = db.getAllSync<Break>('SELECT started, ended FROM pause WHERE run = ? ORDER BY started', row.id);
   const fixes = db.getAllSync<FixRow>(
-    'SELECT t, lat, lon, accuracy, background FROM fix WHERE run = ? ORDER BY rowid',
+    'SELECT t, lat, lon, accuracy, speed, background FROM fix WHERE run = ? ORDER BY rowid',
     row.id,
   );
   let passed = 0;

@@ -74,10 +74,23 @@ test('the summary distance can be changed or turned off', () => {
   assert.equal(said(0), 0);
 });
 
+test('by itself the summary comes every km under 10 km and every 5 km on longer runs', () => {
+  const kms = (steps: Step[], km: number) =>
+    simulate(steps, [{ seconds: km * 330 + 5, pace: 330 }]).texts
+      .map((text) => /^(\d+) kilometers? in/.exec(text)?.[1])
+      .filter(Boolean)
+      .map(Number);
+  assert.deepEqual(kms([steady({ meters: 4000 })], 3), [1, 2, 3]);
+  assert.deepEqual(kms([steady({ meters: 12_000 })], 11), [5, 10]);
+  assert.deepEqual(kms([steady({ seconds: 3600, pace: 330 })], 6), [5]);
+  assert.deepEqual(kms([steady({ seconds: 1800 })], 3), [1, 2, 3]);
+  assert.deepEqual(kms([], 16), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15]);
+});
+
 test('a goal on a summary kilometer is announced once', () => {
   const { texts } = simulate([steady({ meters: 5000 })], [{ seconds: 1700, pace: 330 }]);
-  assert.equal(texts.length, 1);
-  assert.match(texts[0], /^Goal reached\. 5 kilometers/);
+  assert.equal(texts.filter((text) => text.includes('5 kilometers')).length, 1);
+  assert.match(texts.at(-1)!, /^Goal reached\. 5 kilometers/);
 });
 
 test('a short change of pace is not mentioned', () => {

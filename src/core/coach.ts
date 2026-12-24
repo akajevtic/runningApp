@@ -5,14 +5,14 @@ export type CoachSettings = {
   tolerance: number;
   everySeconds: number;
   paceCues: boolean;
-  summaryKm: number;
+  summaryKm: number | 'auto';
 };
 
 export const defaultCoachSettings: CoachSettings = {
   tolerance: 10,
   everySeconds: 60,
   paceCues: true,
-  summaryKm: 5,
+  summaryKm: 'auto',
 };
 
 type Sample = { s: number; m: number };
@@ -43,6 +43,8 @@ const REP_OFF_TARGET_FOR_S = 15;
 const SETTLE_S = 30;
 const WARN_S = 10;
 const WARN_M = 100;
+const LONG_RUN_M = 10_000;
+const USUAL_PACE = 360;
 
 export function startCoach(steps: Step[]): Coach {
   return {
@@ -127,7 +129,7 @@ export function tick(
       const mark = (coach.splits.length + 1) * 1000;
       coach.splits.push(start.s + ((mark - start.m) / (meters - start.m)) * (seconds - start.s));
     }
-    const { summaryKm } = settings;
+    const summaryKm = settings.summaryKm === 'auto' ? summaryEvery(coach.steps, km) : settings.summaryKm;
     const due = summaryKm > 0 && Math.floor(km / summaryKm) > Math.floor(before.splits.length / summaryKm);
     if (due && coach.done === before.done) {
       cues.push(`${speakSummary(km * 1000, coach.splits[km - 1])} ${remaining(coach, meters, seconds)}`.trim());
@@ -166,6 +168,14 @@ export function tick(
   }
 
   return { coach, cues };
+}
+
+function summaryEvery(steps: Step[], km: number): number {
+  const planned = steps.reduce(
+    (sum, step) => sum + (step.meters ?? ((step.seconds ?? 0) / (step.pace ?? USUAL_PACE)) * 1000),
+    0,
+  );
+  return planned >= LONG_RUN_M || km * 1000 > LONG_RUN_M ? 5 : 1;
 }
 
 function paceOver(samples: Sample[]): number | null {

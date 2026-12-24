@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { CoachSettings } from '../../core/coach.ts';
+import { pickBackup, shareBackup } from '../../device/files.ts';
 import { importFile } from '../../device/importer.ts';
 import { getCoachSettings, saveCoachSettings } from '../../device/store.ts';
+import { today } from '../../device/training.ts';
 import { say } from '../../device/voice.ts';
 import { Button, Section, Choice, colors, page, text } from '../../ui/theme.tsx';
 import { useStore } from '../../ui/useStore.ts';
@@ -15,7 +17,8 @@ const intervals = [
   { value: 120, label: '2 min' },
   { value: 300, label: '5 min' },
 ];
-const summaries = [
+const summaries: { value: CoachSettings['summaryKm']; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
   { value: 1, label: '1 km' },
   { value: 2, label: '2 km' },
   { value: 5, label: '5 km' },
@@ -55,12 +58,16 @@ export default function Settings() {
           selected={(value) => value === settings.summaryKm}
           onSelect={(summaryKm) => update({ summaryKm })}
         />
+        {settings.summaryKm === 'auto' && (
+          <Text style={text.muted}>Every 1 km on runs under 10 km, every 5 km on longer ones.</Text>
+        )}
         <Button
           label="Test voice"
           quiet
           onPress={() => void say('Too slow. Go 15 seconds per kilometer faster.')}
         />
       </Section>
+      <BackupCard />
       <ImportCard />
     </ScrollView>
   );
@@ -77,6 +84,46 @@ function Toggle({ label, value, onChange }: { label: string; value: boolean; onC
         value={value}
       />
     </View>
+  );
+}
+
+function BackupCard() {
+  const [message, setMessage] = useState('');
+
+  async function attempt(task: () => Promise<string>) {
+    setMessage('');
+    try {
+      setMessage(await task());
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function restore() {
+    const restored = await pickBackup();
+    if (!restored) return '';
+    const { runs, plan } = restored;
+    const added = runs === 0 ? 'No missing runs in this backup.' : `Added ${runs} ${runs === 1 ? 'run' : 'runs'}.`;
+    return plan ? `${added} Your plan and settings are back.` : added;
+  }
+
+  return (
+    <Section>
+      <Text style={text.heading}>Backup</Text>
+      <Text style={text.muted}>
+        One file with your runs, plan and settings. Choose Save to Files. It shows where you run, so keep it private.
+      </Text>
+      <Text style={text.muted}>
+        Restoring adds missing runs and deletes nothing. The plan and settings come back only if you have no plan.
+      </Text>
+      <Button label="Save backup" onPress={() => attempt(() => shareBackup(today()).then(() => ''))} />
+      <Button label="Restore backup" quiet onPress={() => attempt(restore)} />
+      {message !== '' && (
+        <Text accessibilityLiveRegion="polite" style={text.body}>
+          {message}
+        </Text>
+      )}
+    </Section>
   );
 }
 

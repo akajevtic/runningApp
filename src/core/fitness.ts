@@ -62,7 +62,7 @@ export function trainingPaces(fitness: number) {
   };
 }
 
-function recentScores(past: Past[], today: string): { score: number; hard: boolean }[] {
+function recentScores(past: Past[], today: string): { run: Past; score: number; hard: boolean }[] {
   const now = toDay(today);
   return past
     .filter((run) => {
@@ -72,6 +72,7 @@ function recentScores(past: Past[], today: string): { score: number; hard: boole
       );
     })
     .map((run) => ({
+      run,
       score: vdot(run.meters, run.seconds),
       hard: run.effort === null || run.effort >= FULL_EFFORT,
     }))
@@ -97,4 +98,39 @@ export function estimateFitness(
   const fromBest = best && isRun(best) ? Math.min(HIGHEST_VDOT, vdot(best.meters, best.seconds)) : null;
   if (fromRuns === null) return fromBest;
   return fromBest === null ? fromRuns : Math.max(fromRuns, fromBest);
+}
+
+export const RACES = [
+  { name: '5 km', meters: 5000, longRun: 0 },
+  { name: '10 km', meters: 10_000, longRun: 0 },
+  { name: 'Half', meters: 21_097, longRun: 14_000 },
+  { name: 'Marathon', meters: 42_195, longRun: 25_000 },
+];
+
+const LONG_RUN_DAYS = 42;
+const MARGIN = 0.02;
+const SLOWDOWN = 1.15;
+
+export type Prediction = { name: string; range: [number, number] | null; longRun: number };
+
+export function predictRaces(past: Past[], today: string): { from: Past; races: Prediction[] } | null {
+  const recent = recentScores(past, today);
+  if (!recent.some(({ hard }) => hard)) return null;
+  const { run, score } = recent.reduce((best, other) => (other.score > best.score ? other : best));
+  const now = toDay(today);
+  const longest = Math.max(
+    0,
+    ...past
+      .filter((other) => isRun(other) && toDay(other.day) <= now && now - toDay(other.day) <= LONG_RUN_DAYS)
+      .map(({ meters }) => meters),
+  );
+  return {
+    from: run,
+    races: RACES.map(({ name, meters, longRun }) => {
+      if (longest < longRun) return { name, range: null, longRun };
+      const expected = raceSeconds(score, meters);
+      const cautious = run.seconds * (meters / run.meters) ** SLOWDOWN;
+      return { name, range: [expected * (1 - MARGIN), Math.max(expected * (1 + MARGIN), cautious)], longRun };
+    }),
+  };
 }

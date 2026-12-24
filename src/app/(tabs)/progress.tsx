@@ -2,10 +2,11 @@ import { router } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { formatDay, fromDay, localDay, mondayOf, toDay } from '../../core/days.ts';
-import { averagePace, formatClock, formatKm, formatPace, shortKm } from '../../core/format.ts';
+import { averagePace, formatClock, formatKm, formatPace, formatRange, shortKm } from '../../core/format.ts';
+import { predictRaces } from '../../core/fitness.ts';
 import type { PastRun } from '../../core/history.ts';
 import { getHistory } from '../../device/store.ts';
-import { today } from '../../device/training.ts';
+import { getPast, today } from '../../device/training.ts';
 import { Section, colors, page, text } from '../../ui/theme.tsx';
 import { useStore } from '../../ui/useStore.ts';
 
@@ -26,6 +27,7 @@ export default function Progress() {
         <View style={{ gap: 24, paddingBottom: 12 }}>
           <Text style={text.title}>Progress</Text>
           {runs.length > 0 && <WeeklyDistance runs={runs} />}
+          <RaceTimes />
           <Text style={text.heading}>Runs</Text>
         </View>
       }
@@ -65,6 +67,33 @@ function RunRow({ run }: { run: PastRun }) {
   );
 }
 
+function RaceTimes() {
+  const prediction = predictRaces(getPast(), today());
+  return (
+    <Section>
+      <Text style={text.heading}>Race times today</Text>
+      {prediction ? (
+        <>
+          {prediction.races.map(({ name, range, longRun }) => (
+            <View key={name} style={styles.race}>
+              <Text style={text.muted}>{name}</Text>
+              <Text style={range ? text.number : text.muted}>
+                {range ? formatRange(range) : `Run ${longRun / 1000} km first`}
+              </Text>
+            </View>
+          ))}
+          <Text style={text.muted}>
+            From your {shortKm(prediction.from.meters)} km in {formatClock(prediction.from.seconds)} on{' '}
+            {formatDay(prediction.from.day)}. Half and marathon need a long run in the last 6 weeks.
+          </Text>
+        </>
+      ) : (
+        <Text style={text.muted}>Run 3 or 5 km as hard as you can to see your times.</Text>
+      )}
+    </Section>
+  );
+}
+
 function WeeklyDistance({ runs }: { runs: PastRun[] }) {
   const thisWeek = mondayOf(toDay(today()));
   const weeks = Array.from({ length: WEEKS }, (_, i) => ({ monday: thisWeek - (WEEKS - 1 - i) * 7, meters: 0 }));
@@ -97,6 +126,7 @@ function WeeklyDistance({ runs }: { runs: PastRun[] }) {
 }
 
 const styles = StyleSheet.create({
+  race: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   run: {
     borderTopColor: colors.line,
     borderTopWidth: StyleSheet.hairlineWidth,
